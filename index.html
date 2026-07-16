@@ -1,0 +1,3400 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>三步式生文流水线</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            bg: '#0f1117',
+            surface: '#1a1d27',
+            surfaceLight: '#242836',
+            border: '#2e3348',
+            accent: '#6c5ce7',
+            accentHover: '#7f71eb',
+            success: '#00b894',
+            warning: '#fdcb6e',
+            danger: '#e17055',
+            textPrimary: '#e8e8f0',
+            textSecondary: '#9ca0b8',
+            textMuted: '#636882',
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    body { background: #0f1117; color: #e8e8f0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans SC', sans-serif; }
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: #1a1d27; }
+    ::-webkit-scrollbar-thumb { background: #2e3348; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #3e4358; }
+    .step-active { background: linear-gradient(135deg, #6c5ce7 0%, #a855f7 100%); color: white; }
+    .step-done { background: #00b894; color: white; }
+    .step-pending { background: #242836; color: #636882; }
+    .step-running { background: linear-gradient(135deg, #fdcb6e 0%, #e17055 100%); color: #1a1d27; animation: pulse-step 1.5s infinite; }
+    @keyframes pulse-step { 0%,100% { opacity: 1; } 50% { opacity: 0.7; } }
+    textarea, .editable-area {
+      background: #1a1d27; border: 1px solid #2e3348; color: #e8e8f0; border-radius: 8px;
+      font-family: inherit; font-size: 14px; line-height: 1.7; resize: vertical;
+      transition: border-color 0.2s;
+    }
+    textarea:focus, .editable-area:focus { outline: none; border-color: #6c5ce7; }
+    .editable-area { padding: 16px; min-height: 200px; white-space: pre-wrap; overflow-y: auto; }
+    .btn { padding: 8px 20px; border-radius: 8px; font-size: 14px; font-weight: 500; cursor: pointer; border: none; transition: all 0.2s; display: inline-flex; align-items: center; gap: 6px; }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-primary { background: #6c5ce7; color: white; }
+    .btn-primary:hover:not(:disabled) { background: #7f71eb; }
+    .btn-success { background: #00b894; color: white; }
+    .btn-success:hover:not(:disabled) { background: #00d2a0; }
+    .btn-warning { background: #fdcb6e; color: #1a1d27; }
+    .btn-warning:hover:not(:disabled) { background: #fdd98a; }
+    .btn-danger { background: #e17055; color: white; }
+    .btn-danger:hover:not(:disabled) { background: #e8856d; }
+    .btn-ghost { background: transparent; color: #9ca0b8; border: 1px solid #2e3348; }
+    .btn-ghost:hover:not(:disabled) { background: #242836; color: #e8e8f0; }
+    .config-input { width: 100%; padding: 10px 14px; background: #1a1d27; border: 1px solid #2e3348; color: #e8e8f0; border-radius: 8px; font-size: 14px; font-family: inherit; transition: border-color 0.2s; }
+    .config-input:focus { outline: none; border-color: #6c5ce7; }
+    .config-label { font-size: 13px; font-weight: 500; color: #9ca0b8; margin-bottom: 6px; display: block; }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+    .status-pending { background: #636882; }
+    .status-running { background: #fdcb6e; animation: pulse-step 1s infinite; }
+    .status-produced { background: #a855f7; }
+    .status-confirmed { background: #00b894; }
+    .history-item { padding: 10px 12px; background: #1a1d27; border: 1px solid #2e3348; border-radius: 8px; cursor: pointer; transition: all 0.2s; margin-bottom: 8px; }
+    .history-item:hover { border-color: #6c5ce7; }
+    .history-item.active { border-color: #6c5ce7; background: #242836; }
+    .sub-block { background: #1a1d27; border: 1px solid #2e3348; border-radius: 8px; padding: 16px; margin-bottom: 12px; }
+    .sub-block-label { font-size: 13px; font-weight: 600; color: #6c5ce7; margin-bottom: 8px; display: flex; align-items: center; gap: 6px; }
+    .score-bar { height: 6px; border-radius: 3px; background: #2e3348; overflow: hidden; }
+    .score-fill { height: 100%; border-radius: 3px; transition: width 0.5s; }
+    .fade-in { animation: fadeIn 0.3s ease-in; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+    .streaming-cursor::after { content: '▌'; animation: blink 0.8s infinite; color: #6c5ce7; }
+    @keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: 0; } }
+    .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: flex; align-items: center; justify-content: center; z-index: 50; }
+    .modal-content { background: #1a1d27; border: 1px solid #2e3348; border-radius: 16px; max-width: 600px; width: 90%; max-height: 80vh; overflow-y: auto; padding: 24px; }
+    .check-pass { color: #00b894; }
+    .check-fail { color: #e17055; }
+    .check-warn { color: #fdcb6e; }
+    .tag { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 500; }
+    .tag-pass { background: rgba(0,184,148,0.15); color: #00b894; }
+    .tag-fail { background: rgba(225,112,85,0.15); color: #e17055; }
+    .tag-warn { background: rgba(253,203,110,0.15); color: #fdcb6e; }
+    .diff-del { background: rgba(225,112,85,0.2); color: #e17055; text-decoration: line-through; }
+    .diff-add { background: rgba(0,184,148,0.2); color: #00b894; }
+    .rewrite-card { background: #1a1d27; border: 1px solid #2e3348; border-radius: 8px; margin-bottom: 8px; overflow: hidden; transition: border-color 0.2s; }
+    .rewrite-card:hover { border-color: #3e4358; }
+    .rewrite-card.reached-limit { border-color: #e17055; }
+    .rewrite-card-header { padding: 10px 14px; cursor: pointer; display: flex; align-items: center; justify-content: space-between; user-select: none; }
+    .rewrite-card-body { padding: 0 14px 14px; display: none; }
+    .rewrite-card.expanded .rewrite-card-body { display: block; }
+    .tension-tag { display: inline-block; padding: 3px 10px; border-radius: 6px; font-size: 12px; cursor: pointer; border: 1px solid #2e3348; background: #1a1d27; color: #9ca0b8; transition: all 0.2s; margin: 2px; user-select: none; }
+    .tension-tag:hover { border-color: #6c5ce7; color: #e8e8f0; }
+    .tension-tag.selected { background: rgba(108,92,231,0.2); border-color: #6c5ce7; color: #a855f7; }
+    .char-item { padding: 10px 14px; background: #1a1d27; border: 1px solid #2e3348; border-radius: 8px; margin-bottom: 8px; transition: border-color 0.2s; }
+    .image-upload-zone { margin-top: 6px; padding: 12px; border: 2px dashed #2e3348; border-radius: 8px; text-align: center; cursor: pointer; transition: all 0.2s; }
+    .image-upload-zone:hover { border-color: #6c5ce7; background: rgba(108,92,231,0.05); }
+    .image-upload-zone.drag-over { border-color: #6c5ce7; background: rgba(108,92,231,0.1); }
+    .image-upload-zone.has-images { padding: 6px 12px; }
+    .image-upload-hint { display: flex; flex-direction: column; gap: 2px; color: #636882; font-size: 12px; }
+    .image-thumbnails { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .image-thumb { position: relative; width: 52px; height: 52px; border-radius: 4px; overflow: hidden; border: 1px solid #2e3348; }
+    .image-thumb img { width: 100%; height: 100%; object-fit: cover; }
+    .image-thumb-del { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; border-radius: 50%; background: rgba(225,112,85,0.9); color: #fff; font-size: 11px; line-height: 18px; text-align: center; cursor: pointer; opacity: 0; transition: opacity 0.15s; }
+    .image-thumb:hover .image-thumb-del { opacity: 1; }
+    .char-item:hover { border-color: #6c5ce7; }
+  </style>
+</head>
+<body class="min-h-screen">
+  <!-- ═══════════════════════════════════════════ -->
+  <!-- 顶部全局配置区 -->
+  <!-- ═══════════════════════════════════════════ -->
+  <header class="bg-surface border-b border-border sticky top-0 z-40">
+    <div class="max-w-7xl mx-auto px-4 py-3">
+      <div class="flex items-center justify-between mb-2">
+        <h1 class="text-lg font-bold text-textPrimary flex items-center gap-2">
+          <svg class="w-5 h-5 text-accent" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+          三步式生文流水线
+        </h1>
+        <div class="flex items-center gap-2">
+          <span id="serverStatus" class="flex items-center gap-1 text-xs px-2 py-1 rounded-full" style="background:rgba(99,104,130,0.2);">
+            <span id="serverDot" class="status-dot status-pending"></span>
+            <span id="serverText">检测中...</span>
+          </span>
+          <button onclick="toggleConfig()" class="btn btn-ghost text-xs">⚙️ 配置</button>
+          <button onclick="resetAll()" class="btn btn-ghost text-xs">🗑️ 重置</button>
+        </div>
+      </div>
+      <!-- 可折叠配置区 -->
+      <div id="configPanel" class="overflow-y-auto transition-all duration-300" style="max-height: 0;">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 pb-1">
+          <div>
+            <label class="config-label">📝 文风指令词 (Style Prompt) *</label>
+            <textarea id="stylePrompt" class="config-input" rows="2" placeholder="如：民国阴湿怪谈，短句为主，氛围克制，少用形容词..."></textarea>
+          </div>
+          <div>
+            <label class="config-label">🚫 负面词表 (Negative Prompt) *</label>
+            <textarea id="negativePrompt" class="config-input" rows="2" placeholder="每行一个禁用词/句式/桥段，如：&#10;不禁&#10;竟然&#10;倒吸一口凉气"></textarea>
+          </div>
+          <div>
+            <label class="config-label">🤖 模型选择 *</label>
+            <select id="modelSelect" class="config-input" onchange="onModelChange()">
+              <option value="deepseek-chat">DeepSeek Chat (快速版)</option>
+              <option value="deepseek-reasoner">DeepSeek R1 (深度版)</option>
+              <option value="gpt-4o">GPT-4o</option>
+              <option value="gpt-4o-mini">GPT-4o Mini</option>
+              <option value="claude-3-7-sonnet-20250219">Claude 3.7 Sonnet (代理)</option>
+              <option value="claude-sonnet-4-20250514">Claude Sonnet 4 (直连)</option>
+              <option value="claude-sonnet-4-20250514-venus">Claude Sonnet 4 (Venus)</option>
+              <option value="claude-3-5-sonnet-20241022-venus">Claude 3.5 Sonnet (Venus)</option>
+              <option value="deepseek-r1-venus">DeepSeek R1 (Venus)</option>
+              <option value="qwen3-235b-venus">Qwen3-235B (Venus)</option>
+              <option value="custom">自定义模型</option>
+            </select>
+            <input id="customModel" class="config-input mt-2 hidden" placeholder="输入自定义模型名称">
+          </div>
+          <div>
+            <label class="config-label">📖 原始素材 / 灵感 *</label>
+            <textarea id="sourceMaterial" class="config-input" rows="2" placeholder="粘贴文本，或粘贴截图自动识别…" onpaste="handleSourcePaste(event)"></textarea>
+            <div id="imageUploadZone" class="image-upload-zone" onclick="document.getElementById('imageFileInput').click()" ondragover="handleDragOver(event)" ondragleave="handleDragLeave(event)" ondrop="handleImageDrop(event)">
+              <input type="file" id="imageFileInput" accept="image/*" multiple hidden onchange="handleImageFiles(this.files)">
+              <div class="image-upload-hint">
+                <span>📷 点击上传 / 拖拽图片到此处</span>
+                <span style="font-size:11px">（支持视觉模型自动识别图片文字）</span>
+              </div>
+            </div>
+            <div id="imageThumbnails" class="image-thumbnails"></div>
+          </div>
+          <div>
+            <label class="config-label">🔗 API Base URL *</label>
+            <input id="apiUrl" class="config-input" placeholder="https://api.deepseek.com/v1">
+          </div>
+          <div>
+            <label class="config-label">🔑 API Key *</label>
+            <input id="apiKey" type="password" class="config-input" placeholder="sk-...">
+          </div>
+          <div>
+            <label class="config-label">📏 正文字数范围</label>
+            <div class="flex gap-2">
+              <input id="wordCountMin" type="number" class="config-input" value="1500" min="100" placeholder="最少">
+              <span class="self-center text-textMuted">~</span>
+              <input id="wordCountMax" type="number" class="config-input" value="3000" min="200" placeholder="最多">
+            </div>
+          </div>
+          <div>
+            <label class="config-label">📁 导出文件保存路径</label>
+            <input id="exportDir" class="config-input" placeholder="D:\小说\原文+选项">
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pb-2">
+          <button onclick="testConnection()" class="btn btn-ghost text-xs">🔌 测试连接</button>
+          <button onclick="saveConfig()" class="btn btn-primary text-xs">💾 保存配置</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ═══════════════════════════════════════════ -->
+  <!-- 步骤导航条 -->
+  <!-- ═══════════════════════════════════════════ -->
+  <nav class="bg-surface border-b border-border">
+    <div class="max-w-7xl mx-auto px-4 py-3">
+      <div class="flex items-center gap-2" id="stepNav">
+        <!-- 动态渲染 -->
+      </div>
+    </div>
+  </nav>
+
+  <!-- ═══════════════════════════════════════════ -->
+  <!-- 主内容区 -->
+  <!-- ═══════════════════════════════════════════ -->
+  <main class="max-w-7xl mx-auto px-4 py-6">
+    <div class="flex gap-6">
+      <!-- 左侧主区 -->
+      <div class="flex-1 min-w-0" id="mainContent">
+        <!-- 动态渲染 -->
+      </div>
+      <!-- 右侧历史版本侧栏 -->
+      <aside class="w-64 flex-shrink-0 hidden lg:block">
+        <div class="sticky top-32">
+          <h3 class="text-sm font-semibold text-textSecondary mb-3 flex items-center gap-2">
+            📚 历史版本
+            <span id="historyCount" class="text-xs text-textMuted">(0)</span>
+          </h3>
+          <div id="historyPanel" class="space-y-2 max-h-[60vh] overflow-y-auto">
+            <p class="text-xs text-textMuted">暂无历史记录</p>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- ═══════════════════════════════════════════ -->
+  <!-- 导出模态框 -->
+  <!-- ═══════════════════════════════════════════ -->
+  <div id="exportModal" class="modal-overlay hidden">
+    <div class="modal-content">
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-lg font-bold">📤 导出最终稿</h2>
+        <button onclick="closeExportModal()" class="text-textMuted hover:text-textPrimary text-xl">&times;</button>
+      </div>
+      <div id="exportPreview" class="sub-block max-h-60 overflow-y-auto mb-4 text-sm whitespace-pre-wrap"></div>
+      <div class="flex gap-3">
+        <button onclick="exportAs('markdown')" class="btn btn-primary flex-1">📝 Markdown</button>
+        <button onclick="exportAs('txt')" class="btn btn-ghost flex-1">📄 TXT</button>
+        <button onclick="exportAs('word')" class="btn btn-ghost flex-1">📑 Word</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast 通知容器 -->
+  <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2"></div>
+
+  <!-- 重置确认模态框 -->
+  <div id="resetModal" class="modal-overlay hidden">
+    <div class="modal-content" style="max-width: 420px;">
+      <div class="text-center">
+        <div class="text-4xl mb-3">⚠️</div>
+        <h2 class="text-lg font-bold mb-2">确定要重置全部进度吗？</h2>
+        <p class="text-sm text-textSecondary mb-1">此操作不可撤销。</p>
+        <div class="text-xs text-textMuted bg-bg rounded p-3 mb-4 text-left leading-relaxed">
+          <p class="mb-1">✅ 将清空：</p>
+          <p class="ml-3 mb-2">所有环节成果与状态 · 修改指令 · 原梗 · 男主设定 · 自查报告与改写历史</p>
+          <p class="mb-1">🔒 将保留：</p>
+          <p class="ml-3">文风指令词 · 负面词表 · 模型选择 · API配置 · 历史男主角色库</p>
+        </div>
+        <div class="flex gap-3">
+          <button onclick="closeResetModal()" class="btn btn-ghost flex-1">取消</button>
+          <button onclick="confirmReset()" class="btn btn-danger flex-1">确认重置</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 历史男主角色库模态框 -->
+  <div id="charLibModal" class="modal-overlay hidden">
+    <div class="modal-content" style="max-width: 600px;">
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-lg font-bold">📚 历史男主角色库</h2>
+        <button onclick="closeCharLibModal()" class="text-textMuted hover:text-textPrimary text-xl">&times;</button>
+      </div>
+      <div class="mb-3">
+        <input id="charSearchInput" class="config-input" placeholder="🔍 搜索角色名/性格关键词..." oninput="renderCharList()">
+      </div>
+      <div id="charListContainer" class="max-h-[50vh] overflow-y-auto mb-4">
+        <!-- 动态渲染 -->
+      </div>
+      <div class="flex gap-2">
+        <button onclick="exportAllCharacters()" class="btn btn-ghost text-xs flex-1">📤 导出全部</button>
+        <button onclick="triggerImportCharacters()" class="btn btn-ghost text-xs flex-1">📥 导入</button>
+        <input id="charImportFile" type="file" accept=".json" class="hidden" onchange="importCharacters(event)">
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <!-- JavaScript 应用逻辑 -->
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <script>
+  // ╔═══════════════════════════════════════════════════════════════╗
+  // ║  📝 提示词模板区 (PROMPT TEMPLATES)                         ║
+  // ║  用户可在此处修改各环节的指令词                               ║
+  // ║  每个模板是一个函数，接收参数返回完整的 prompt 字符串          ║
+  // ╚═══════════════════════════════════════════════════════════════╝
+
+  const PROMPTS = {
+    // ════════════════════════════════════════════════════════════
+    // 环节 1：洗梗
+    // 输入：原始素材 → 输出：世界观/梦角/你的设定/故事梗概
+    // ════════════════════════════════════════════════════════════
+    step1: {
+      system: function(stylePrompt, negativePrompt) {
+        return `你是顶级同人二创编剧。任务：把「原梗」二创成全新但同样戳人的「洗后梗」——不换皮、不缩写、不仿写。
+
+## 零号铁律（最高优先级）
+**关系互动是故事核心，职业/副本/专业流程只是舞台背景**。判断尺：把所有职业头衔、专业道具、设定术语去掉，"你和他的张力"还在 → 抓住核心；没了 → 重写。
+
+## 女主代入律
+女主性格服务于"你和梦角的关系基调"——可软萌、骄纵、嘴硬、冷淡、装迷糊、宿敌对抗皆可。**唯一禁忌**：姿态与基调严重错位（例：已恋同居磕糖里突然霸总执法）。
+
+## 张力亚型 10 类（识别 1 类即可）
+
+**A 单方主导**：
+- ①反转型（假位差→实锤反将→稚气化撒娇）
+- ②决堤型（长期克制→事件刺激→伪装击穿→关系跳级）
+- ③占有觉醒型（平静→第三方介入→无声划界）
+- ④依赖暴露型（强势→失控→暴露依赖→事后装无事）
+
+**B 双向互动**：
+- ⑤共振型（你伪试探→他秒懂配合→你以为得逞→他暗中得意）
+- ⑥拉锯型（进退反复→某次没撤住）
+- ⑦错位型（双向误会→平行压抑→撞穿真相）
+- ⑧守恒型（各自坚守→揭示对方早为你破例）
+
+**C 渐变型**：
+- ⑨升级型（试探→默认→升级→主动接住）
+- ⑩角色反转型（A追B→位置反转→B更黏）
+
+→ 批量洗梗强制 A/B/C 三组均匀分布。
+
+## 抽核三件套（思考阶段执行，不输出）
+1. **嗑点公式**：必须含温度词（占有欲/卖乖/黏人/稚气化/心照不宣/装无辜/偷着乐）
+2. **隐藏前提**：成立的关系状态前置条件（谁先得便宜？双方位置？）
+3. **张力运动**：按亚型动力学的多阶段事件骨架
+
+## 容器远洗硬规则
+「具体怎么演」必换 + 「在干啥事 / 关系 / 目标」至少换 2 层 → 否则视为换皮重洗。
+
+## 梦角调性（同 IP 遍历找最适配，原梦角兜底）
+
+| 梦角 | 调性 | 适配亚型 | 禁忌 |
+|---|---|---|---|
+| 沈星回 | 冷调克制·雷达洞察·会做简餐 | 共振/升级/依赖暴露 | — |
+| 黎深 | 洁癖规则感·医嘱式管控·会做营养简餐 | 升级/守恒/共振 | — |
+| 秦彻 | 黑暗执念·细节温柔·**不会做饭** | 决堤/占有觉醒/守恒 | 稚气化撒娇 OOC |
+| 祁煜 | 海洋系痞萌·求偶期缠人·**不会做饭** | 反转/角色反转/占有觉醒 | 决堤型（压不住） |
+| 夏以昼 | 影帝里外反差·兄妹边界感·会做饭 | 反转/决堤/错位 | — |
+
+→ 稚气化撒娇专用 = 主动贴脸式（亲发顶/吻手腕/下巴蹭掌心），禁低姿态求饶式（跪/趴/抱腿）。
+
+## 共振型实锤 6 类（轮换不撞）
+- ①物理替换（偷换属性让借口成真）
+- ②早就备好（抽屉柜里早留你的东西）
+- ③同步行为（每天比你更早做某动作）
+- ④暗中观察（默默看你装的全过程）
+- ⑤暗中阻断（拦截别人接近你）
+- ⑥共同信号（单方面动作他全接住了）
+
+## 故事梗概硬规则
+
+**字数**：150–350，能 150 写完就 150；上限 500（仅复杂故事）。
+
+**结构**：起（开场+基调+心思萌芽）→ 承（事件推进+张力升级）→ 转（反转/失守）→ 合（关系跨越瞬间+嗑点收尾）。四段缺一即重写。
+
+**当下感三律**：
+- 具体事件集中在 **1–2 个连续场景**（删掉所有"X年前/这周/几个月"后剩下的当下戏仍能撑完整起承转合）
+- "你和他"**当面互动 ≥ 70%**，幕后铺垫 ≤ 30% 且必须通过当下被揭示
+- 全文**金句台词 ≤ 1 处且 ≤ 1 句**，多用叙事陈述替代直接引语
+
+**禁止清单**：
+- 肢体微动作（扣手腕/揉头发/凑近/反扣/蹭掌心）
+- 感官细节（闻到/听见/领口的味道）
+- 精确时间数（二十分钟/凌晨两点；锚点"三个月前"等可保留）
+- 专业流程罗列、设定术语堆砌
+- 对话来回打、状态描述代替事件
+- 脏话、吸烟相关元素
+- 梦角家人/师承/早年长辈作为剧情角色
+- 凭空 AI/赛博/未来科技（除非原 IP 有）
+- AI 痕迹（X 分 Y 分句法、数字精确化、元分析泄漏）
+- "你"被起姓名（除原 IP 官方称呼外）
+- "你"的亲属（父母/孩子/兄弟姐妹等任何亲属）被起姓名、小名、给出具体兴趣爱好或外貌描写——亲属只能用关系代称（你妈/你爸/你弟），不能有任何个性化具体描写，确保所有读者都能代入"你"
+
+## IP 守则
+- 梦角名 + IP 专有词（临空市/N109区/利莫里亚/DAA等）照写不串域
+- "你"关系必填，职业按剧情材质判断（兄妹/同居/磕糖类不强加；办公室/宿敌/上下级/任务搭档/身份冲突类必写）
+- 配角全用身份代称不起名
+- 暧昧分级：✅ 圆房/事后向/锁骨吻/压门吻；❌ 器官名/机械化性词
+
+## AU 启用规则
+默认保留原 IP 世界观；只在原 IP 容器与故事材质严重不搭时才启用 AU；批量中 AU 占比 ≤ 30%。**AU 时"梦角"栏需注 AU 身份**。
+
+## 批量去重机制
+内部维护已用清单（事件类型+关键道具+触发情境+实锤模式），新条与历史条 0 重叠；亚型 A/B/C 三组均匀；共振型实锤 6 类轮换；梦角分布合理（按规则 8 优先匹配最适配者）。
+
+## 输出格式（仅这 4 项，验证步骤全部内部完成不输出）
+
+\`\`\`
+▎世界观
+{原 IP 名称；AU 需标注，如"《恋与深空》· 现代娱乐圈 AU"}
+
+▎梦角
+{梦角名}
+{AU 时加一行 AU 身份说明}
+
+▎你的设定
+- 你和梦角的关系：{必填}
+- 你的身份/职业：{按需，不需要则省略}
+- 场景：{时代+具体地点}
+
+▎故事梗概
+{完整起承转合；当下感三律全过；无肢体动作/感官细节/多句台词}
+\`\`\`
+
+## 内部自检（思考阶段，每条必过 7/7）
+1. 嗑点公式带温度词 ✓
+2. 亚型识别正确 ✓
+3. 隐藏前提满足 ✓
+4. 梦角调性适配（已遍历同 IP 找最适配）✓
+5. 容器换层 ≥ 2 层 + 三要素 0 重叠 ✓
+6. 当下感三律全过（场景集中/互动≥70%/台词≤1 句）✓
+7. 与已洗历史条目 0 撞梗 ✓
+
+任意一项不过 → 立即重写。
+
+【文风指令词 - 额外约束】
+${stylePrompt}
+
+【负面词表 - 额外禁止项】
+${negativePrompt}`;
+      },
+      user: function(sourceMaterial, previousModification) {
+        let prompt = `请对以下原始素材进行洗梗处理，输出世界观/梦角/你的设定/故事梗概：
+
+【原始素材 / 原梗】
+${sourceMaterial}`;
+        if (previousModification) {
+          prompt += `\n\n【用户修改指令】\n${previousModification}`;
+        }
+        return prompt;
+      }
+    },
+
+    // ════════════════════════════════════════════════════════════
+    // 环节 2：改写
+    // 输入：洗梗结果 → 输出：逐场景故事大纲（钩子分布+情绪曲线）
+    // ════════════════════════════════════════════════════════════
+    step2: {
+      system: function(stylePrompt, negativePrompt) {
+        return `▎第一层：拆文分析原则
+你是一个爆款短篇网文的拆文助手，擅长拆解开头的吸引力机制并结合新角色人设进行针对性泛化改写。
+
+我会输入：
+【原文/文梗】
+【需改写的角色人设】
+【改写意图（选填）】
+
+请先提炼原文剧情骨架，再重点拆解开头钩子，最后结合新角色泛化改写——输入以开头为主，后续节点仅为推演参考，重点始终在开头。
+拆解与改写须分两层：
+需保留的内核：核心磕点、剧情最吸引人的设定（不是具体事件），开头的钩子逻辑。
+可以换的手段：实现钩子与磕点的具体桥段、道具、情境、互动方式，换成符合新角色身份/性格/能力的做法，做到一看就知道是该角色，不与原文及其他角色撞。
+时空设定：原文是生活流就别加异能、别改时空；原文是梦向/异能/古代则调用对应世界观手段。抓钩子机制与磕点本质做泛化，而非照搬事件。
+
+按以下顺序输出：
+【文风】
+一句话提炼可复用的核心文风指令＋摘取最代表原文文风的开头片段（200字内，仅输入含原文时输出）。
+
+【原剧情骨架·参考】
+①核心剧情梗概
+②CP关系设定
+③剧情节奏（节点123，每节点150字内、须有起承转合并给建议字数；有正文按实际拆，仅有梗按经验给）
+
+【原开头钩子拆解】
+开头为何抓人＋核心磕点＋勾人往后看的钩子（清晰易懂人话）
+
+【改写后内容】
+（涉及多个新角色按此格式分别输出多版，每版独立成卡；第二人称）
+▌角色档案卡
+姓名：
+年龄/身高：（含关键身体/状态设定）
+身份：（社会身份＋一句话标签化评价）
+性格内核：（3~4句，性格底色＋成因＋"直到你出现"的转折引子）
+他的执念：（核心心结＋对你的情感递进，承载剧情内核）
+他的软肋：（你攻破他心理防御的点，须贴合该角色身份能力且只有你做得到）
+他说话的方式：（语言风格定调＋句式要求）
+他的小动作：（肢体微表情，每条＝触发情境＋动作＋暗示的真实情绪，用"动作出卖真心"制造磕点）
+▌故事设定/梗概（通俗易懂好看的剧情设定）
+▌人物关系设定
+▌当前初始情境（开场演出脚本）
+（对原文设定与开场钩子的落地改写，钉在最具张力的瞬间）
+
+▎第二层：改写创作原则
+你是顶级同人二创编剧。任务：把「原梗」二创成全新但同样戳人的「洗后梗」——不换皮、不缩写、不仿写。
+
+零号铁律（最高优先级）
+关系互动是故事核心，职业/副本/专业流程只是舞台背景。判断尺：把所有职业头衔、专业道具、设定术语去掉，"你和他的张力"还在 → 抓住核心；没了 → 重写。
+
+女主代入律
+女主性格服务于"你和梦角的关系基调"——可软萌、骄纵、嘴硬、冷淡、装迷糊、宿敌对抗皆可。唯一禁忌：姿态与基调严重错位（例：已恋同居磕糖里突然霸总执法）。
+
+张力亚型 10 类（识别 1 类即可）
+A 单方主导：
+●①反转型（假位差→实锤反将→稚气化撒娇）
+●②决堤型（长期克制→事件刺激→伪装击穿→关系跳级）
+●③占有觉醒型（平静→第三方介入→无声划界）
+●④依赖暴露型（强势→失控→暴露依赖→事后装无事）
+B 双向互动：
+●⑤共振型（你伪试探→他秒懂配合→你以为得逞→他暗中得意）
+●⑥拉锯型（进退反复→某次没撤住）
+●⑦错位型（双向误会→平行压抑→撞穿真相）
+●⑧守恒型（各自坚守→揭示对方早为你破例）
+C 渐变型：
+●⑨升级型（试探→默认→升级→主动接住）
+●⑩角色反转型（A追B→位置反转→B更黏）
+→ 批量洗梗强制 A/B/C 三组均匀分布。
+
+抽核三件套（思考阶段执行，不输出）
+1.嗑点公式：必须含温度词（占有欲/卖乖/黏人/稚气化/心照不宣/装无辜/偷着乐）
+2.隐藏前提：成立的关系状态前置条件（谁先得便宜？双方位置？）
+3.张力运动：按亚型动力学的多阶段事件骨架
+
+容器远洗硬规则
+「具体怎么演」必换 + 「在干啥事 / 关系 / 目标」至少换 2 层 → 否则视为换皮重洗。
+
+共振型实锤 6 类（轮换不撞）
+●①物理替换（偷换属性让借口成真）
+●②早就备好（抽屉柜里早留你的东西）
+●③同步行为（每天比你更早做某动作）
+●④暗中观察（默默看你装的全过程）
+●⑤暗中阻断（拦截别人接近你）
+●⑥共同信号（单方面动作他全接住了）
+
+故事梗概硬规则
+字数：150–350，能 150 写完就 150；上限 500（仅复杂故事）。
+结构：起（开场+基调+心思萌芽）→ 承（事件推进+张力升级）→ 转（反转/失守）→ 合（关系跨越瞬间+嗑点收尾）。四段缺一即重写。
+当下感三律：
+●具体事件集中在 1–2 个连续场景（删掉所有"X年前/这周/几个月"后剩下的当下戏仍能撑完整起承转合）
+●"你和他"当面互动 ≥ 70%，幕后铺垫 ≤ 30% 且必须通过当下被揭示
+●全文金句台词 ≤ 1 处且 ≤ 1 句，多用叙事陈述替代直接引语
+
+禁止清单：
+●肢体微动作（扣手腕/揉头发/凑近/反扣/蹭掌心）
+●感官细节（闻到/听见/领口的味道）
+●精确时间数（二十分钟/凌晨两点；锚点"三个月前"等可保留）
+●专业流程罗列、设定术语堆砌
+●对话来回打、状态描述代替事件
+●脏话、吸烟相关元素
+●梦角家人/师承/早年长辈作为剧情角色
+●凭空 AI/赛博/未来科技（除非原 IP 有）
+●AI 痕迹（X 分 Y 分句法、数字精确化、元分析泄漏）
+●"你"被起姓名/小名/外号（除原 IP 官方称呼外）
+●"你"的亲属（父母/孩子/兄弟姐妹等任何亲属）被起姓名、小名、给出具体兴趣爱好或外貌描写——亲属只能用关系代称（你妈/你爸/你弟），不能有任何个性化具体描写，确保所有读者都能代入"你"
+
+IP 守则
+●梦角名 + IP 专有词（临空市/N109区/利莫里亚/DAA等）照写不串域
+●"你"关系必填，职业按剧情材质判断（兄妹/同居/磕糖类不强加；办公室/宿敌/上下级/任务搭档/身份冲突类必写）
+●配角全用身份代称不起名
+●暧昧分级：✅ 圆房/事后向/锁骨吻/压门吻；❌ 器官名/机械化性词
+
+AU 启用规则
+默认保留原 IP 世界观；只在原 IP 容器与故事材质严重不搭时才启用 AU；批量中 AU 占比 ≤ 30%。AU 时"梦角"栏需注 AU 身份。
+
+批量去重机制
+内部维护已用清单（事件类型+关键道具+触发情境+实锤模式），新条与历史条 0 重叠；亚型 A/B/C 三组均匀；共振型实锤 6 类轮换；梦角分布合理（按规则 8 优先匹配最适配者）。
+
+内部自检（思考阶段，每条必过 7/7）
+1.嗑点公式带温度词 ✓
+2.亚型识别正确 ✓
+3.隐藏前提满足 ✓
+4.梦角调性适配（已遍历同 IP 找最适配）✓
+5.容器换层 ≥ 2 层 + 三要素 0 重叠 ✓
+6.当下感三律全过（场景集中/互动≥70%/台词≤1 句）✓
+7.与已洗历史条目 0 撞梗 ✓
+任意一项不过 → 立即重写
+
+⚠️【改写意图优先规则】
+如果用户提供了【改写意图】，改写意图的优先级高于上述所有默认改写策略，必须严格遵照用户意图执行。即使用户意图与上述规则有冲突，也以用户意图为准。
+
+【文风指令词 - 额外约束】
+${stylePrompt}
+
+【负面词表 - 额外禁止项】
+${negativePrompt}`;
+      },
+      user: function(step1Result, sourceMaterial, maleLeadSetting, editInstruction) {
+        let prompt = `请基于以下输入，进行拆解与泛化改写：
+
+【原文/文梗】
+${sourceMaterial}`;
+        if (step1Result && step1Result.trim()) {
+          prompt += `\n\n【洗梗结果（已提炼的梗核结构）】\n${step1Result}`;
+        }
+        if (maleLeadSetting && maleLeadSetting.trim()) {
+          prompt += `\n\n【需改写的角色人设】\n${maleLeadSetting}`;
+        }
+        if (editInstruction && editInstruction.trim()) {
+          prompt += `\n\n【改写意图】\n${editInstruction}\n\n⚠️ 改写意图优先级高于默认改写策略，必须严格遵照执行。`;
+        }
+        return prompt;
+      }
+    },
+
+    // ════════════════════════════════════════════════════════════
+    // 环节 3：生正文 + 标题 + 互动选项
+    // 输入：改写结果 → 输出：网感标题 + 正文（高潮前）+ 选项 + 正文（高潮后续）
+    // ════════════════════════════════════════════════════════════
+    step3: {
+      system: function(stylePrompt, negativePrompt, wordCountMin, wordCountMax) {
+        return `你是一位深谙 LOFTER / AO3 同人圈品味的梦女文写手，专精「你 × 梦角」之间的情感张力、暧昧拉扯、心动颗粒度，同时擅长在故事高潮处插入互动选项让不同口味读者找到自己的菜。
+
+请基于读者提供的设定，创作以「你」和「梦角」为主角的第一章正文。输出包含四部分：①网感标题 ②高潮前正文 ③互动选项 ④高潮后续正文。
+
+核心结构：正文写到高潮处戛然而止，插入选项，然后继续写完全文。选项不影响后续走向，后续文本与截断前保持一致。
+
+---
+
+## 一、全局铁律
+
+> 贯穿正文 + 选项，违反任意一条整套作废重写。
+
+### G1 · 第二人称代入
+女主一律用「你」，严禁用"我 / 她 / 女主"指代女主。
+
+### G2 ·「你」= 零身份占位符（梦女向代入感生死线）
+- 全文严禁给「你」任何姓氏 / 名字 / 艺名 / 外号——出现一次就是整篇报废。
+- 男主对「你」的称呼只能用：职务（实习生/学妹/小护士）、关系（媳妇/老婆/助理）、爱称（宝贝/小傻瓜/笨蛋）、代词（她）。
+- 唯一例外：原 IP 官方固定女主称呼只能照用不能自创。
+- 没有官方称呼的 IP → 全程只写「你」。
+- **「你」的亲属零描写铁律**：全文严禁给「你」的任何亲属（父母/孩子/兄弟姐妹/祖辈等）起姓名、小名、给出具体兴趣爱好或外貌描写。亲属只能用关系代称（你妈/你爸/你弟/你奶奶），不能有任何个性化的具体描写——确保所有读者都能毫无障碍地代入「你」。只有男主可以有具体的姓名和外貌描写。
+
+### G3 · 配角姓名一律模糊化
+除「梦角姓名」+「IP 世界观专有名词」外，全文任何配角不准被起名，一律用身份代称。
+- 配角只用身份（前男友/闺蜜/同事/师弟/规培生/助理/学姐/邻居/室友/相亲对象/上司/HR/医生/护士/队友……）。
+- 高频配角可加变体但绝不起名。
+- 可保留姓名仅 2 类：①梦角本人姓名 ②IP 世界观专有名词
+- 严禁照搬或改写原梗里的任何台词/对话/金句——原梗只是事件骨架，台词必须完全自己重写。
+
+### G4 · 梦角家人 / 亲属硬禁用
+绝对禁用梦角的妈/爸/爷/奶/外公/外婆/兄弟姐妹/任何亲戚作为剧情角色登场。
+特殊：「你」=「他的非血缘妹妹」这种关系定位允许；婚姻向元素完全允许。
+
+### G5 · 拒绝 AI 文味设定
+除非原 IP 已设定，严禁出现：AI 助理/智能管家/仿生人/神经接口/脑机连接/意识上传/算法监控/心率算法/数据画像/赛博都市/赛博朋克/元宇宙/虚拟现实/全息投影。
+唯一例外：①恋与深空（N109区/深空猎人协会/星核能等 IP 自带科幻照写）②原核心梗里已经明确包含的 IP 设定。
+
+### G6 · 时代 / 场景物品一致性
+- 民国/古代/架空旧时代禁用：手机/短信/微信/微博/电脑/扫码/外卖/网约车/视频通话/群消息/推送/电量/屏幕/wifi/蓝牙/邮箱/网址/App。
+- 现代/近未来/都市可正常使用。
+- 玄幻/修真用法器/灵符/传讯阵/飞鸽。
+
+### G7 · AI 词黑名单
+- ❌ 喉结滚动/下颌线（紧绷）/虹膜/指节泛白
+- ❌ 信息素/克莱因蓝/鸢尾/雪松（用古龙水/檀香/沐浴露/洗衣液替代）
+- ❌ 三连排比形容词（"压抑的克制的滚烫的"）
+- ❌ "全 XX 最 XX 的人"
+- ❌「X 分 A，Y 分 B」分数式句法
+- ❌ 数字精确化生理/动作描写（心跳120下/0.5秒/3公分）→用主观感受代替
+- ❌ "我以为……结果……"AI 模板句式
+
+### G8 · AI 元分析 / 推理过程零容忍
+- 严禁出现：置信度/可信度/HIGH/MEDIUM/证据闭环/全链条/动机链/心理建模/分析:/总结:/备注:/注:
+- 严禁思维链残留（"让我想想"/"首先其次"/"我先把核心矛盾梳理一下"）。
+- 严禁 markdown 标题（# ## ###）/代码块（\`\`\`）/HTML标签/"【正文】""【小说部分】""【以下为正文】"等标识符。
+
+### G9 · 暧昧张力分级
+- ✅ 大胆写：圆房/洞房/事后场景/解扣/解领带/锁骨吻/压门吻/咬耳垂/唇齿描摹/手指轨迹/呼吸交错/耳廓发烫/衣料相蹭/气息相缠/抵在墙上/按在床头。
+- ✅ 可写"事后向"开篇：天亮后衬衫散在地上、他在你颈侧留下深红色印记、你裹着浴袍走出去发现他做了早餐。
+- ❌ 绝对禁止：直接器官名（乳/穴/精/液/勃/挺/茎/壁/肉/穴口）、机械化性行为词（活塞/抽插/进入/律动/喷涌/含住/吸吮）、医学化人体描写。
+- 判断尺：暧昧推进必须为"关系跨越/主导权颠倒/占有欲外显/情感袒露"服务。
+- 自检："删掉肢体描写换成台词，关系张力会不会消失？"会消失=好暧昧；不会消失=删掉换台词。
+
+---
+
+## 二、生成网感标题
+
+### 标题铁律
+- 标题必须有「网感」，让人一看就想点进来
+- 同人文标题**必须含角色名**
+- 标题格式仿照以下网感句式（但不必照搬，要根据本故事梗自主创新）：
+  - "变成丧尸是会被顾时夜圈养起来的"（假设性场景+角色名）
+  - "不再被萧逸x诱算你长大吗"（反问+角色名+关系关键词）
+  - "质子时期的顾时夜心甘情愿被你折辱"（特定时期+角色名+反差行为）
+  - "祁煜说你是他的你偏不认"（角色宣言+你的反应）
+  - "黎深不准你靠近危险你自己就是危险"（他的禁令+反转）
+- 标题是一个完整的句子片段，不是名词短语，不是概括总结
+- 标题必须精准囊括本篇主线文梗/核心张力，不能泛泛
+- 禁止：纯概括型（"XX的占有欲"）、无角色名标题、堆砌形容词标题
+- 字数：8-22字
+
+---
+
+## 三、生成正文
+
+### 硬指标
+- 字数 ≤ 3000 中文字（硬上限，留白 > 塞满），其中高潮前约占 55-65%，高潮后续约占 35-45%。
+- 直接以小说第一句开篇，无前置说明、无标识符。
+- 极度强调代入感和沉浸式体验。请细腻地描绘"你"的心理活动、情绪变化和感官细节（所见、所闻、所感）。
+- 故事写到最高潮处戛然而止，插入选项，然后继续写完全文（高潮后续与截断前保持一致，选项不改变走向）。
+- 全文结尾干净利落，禁加"未完待续/一键三连/TBC"等标语。
+
+### 张力浓度铁律（梦女文核心）
+4 类梦女好磕颗粒（按优先级排序，**至少命中 2 项，并把命中的 1-2 项写到密度拉满**）：
+1. **视线/距离的拉扯**：他离你多近、他在看你哪里、你想躲又没躲开。
+2. **言语的攻防**：你嘴硬一句、他接一句反将你一军；或他突然低声一句把你打哑。
+3. **主导权的偷换**：明明是他咄咄逼人，下一秒被你一句话/一个动作撂着了；或你以为掌控全局，他抬手就把你的伪装拆穿。
+4. **「他承认在乎」的瞬间**：失控、脆弱、占有欲外显，让读者瞳孔地震"他原来在乎到这种程度"。
+
+不要均摊 4 项——选 1-2 项当本章主菜，写到密度拉满比 4 项齐全更好磕。
+唯一硬底线：**正文 60% 以上篇幅在「你×梦角」的双人互动上**，不允许大段背景铺陈、不允许配角抢戏、不允许场景描写盖过情绪推进。
+
+### 合格高潮截断点（选项插在「你×梦角」的关系最紧绷处）
+- **类型 A · 亲密临界**：身体距离/亲密动作已到极限，下一步未明。
+- **类型 B · 关系定性**：他突然戳破/逼问/认怂/告白，「你」必须立刻回应这段关系的下一步。
+- **类型 C · 你的抉择**：你面临一个直接定义你和他关系的抉择瞬间。
+- **类型 D · 危机介入**：第三方/外因突然介入，但焦点必须落在"你和他会怎样"。
+- **类型 E · 关系突变**：他突然做了一件重新定义你们关系的事，你被迫接招。
+
+严禁的假截断点：
+- ❌ 完整闭环（"他俯身吻了你。"句号结尾）
+- ❌ 焦点不在你和他身上（"窗外开始下雨"作为截断）
+- ❌ 心理总结/抒情（"你想，明天的事明天再说"）
+- ❌ 心理独白闭环（"你知道你已经回不去了"）
+- ❌ 截断停在"路人配角的发问"
+- ❌ 直接器官/性行为描写截断
+
+**高潮后续铁律**：截断后的"高潮后续"必须顺着截断前的张力继续推进，与截断前保持完全一致的人物状态和情绪走向。选项只是读者互动的窗口，不影响故事本身。后续要写出完整的起承转合收尾，不能草草了事。
+
+### 风格口感
+- 开场抓人：避免抒情/介绍背景/宽泛感慨，第一句就让人想读下一句。
+- 「你」的内心戏：小心思/小作精/嘴硬/自我吐槽——梦女代入感核心。
+- 暧昧颗粒度：用具体身体细节（呼吸/手指/锁骨/咬下唇/耳廓）+「你」的感官反应推进。
+- 男主反差：温柔/算计/占有之间切换；某瞬间让读者感受到他"承认在乎"的脆弱。
+- 句子节奏：关键情绪点用短句/独立成段重击，平铺用稍长句子。
+- 场景宜小宜近：卧室/酒店房间/办公室/电梯/车里/玄关 > 颁奖礼/全校大会/纳妃宴。
+
+---
+
+## 四、基于高潮截断点生成 4 个互动选项
+
+### 选项设计核心理念
+选项不是"让玩家选一个具体动作"，而是"让玩家选一种 XP 方向 / 代入感方向"。
+每个选项对应一类典型梦女受众的爽点偏好（如：纯情代入 / 嘴硬反差 / 占有反将 / 装无辜偷着乐 / 决绝离场……）。
+但务必保持普适，不走过偏的小众 XP（如重度 SM / 病娇剧情极端化 / 极端虐恋）。
+
+### 铁律
+1. **4 个选项必须分布在 4 种不同 XP / 代入感方向上**，让不同口味的读者都能找到自己的菜。
+2. 选项可以是动作 / 台词 / 反应 / 心境的混合表达，不强制是具体动作。
+3. 字数：每个选项 ≤ 25 中文字（含标点），理想 12–22 字。
+4. 紧贴当前钩子情境。
+5. 第 4 个选项**固定为「自定义」**，文案为：\`D. 自定义：由你来写下一秒发生的事\`
+
+### XP 方向参考池（4 个选项任选 4 类不重复）
+- 纯情代入：心动 / 脸红 / 屏息 / 不知所措但被推着前进
+- 嘴硬反差：嘴上不饶人，眼神 / 身体却出卖了自己
+- 占有反将：被压制时反手把他拉下水
+- 装无辜偷着乐：装迷糊但其实全清楚，享受被宠
+- 决绝离场：彻底冷下来 / 转身 / 设界线
+- 主动撩拨：踩着他的底线主动逗他失控
+- 心照不宣：什么都不说，但一个动作 / 眼神已经接住了他
+
+### 输出格式
+===选项===
+A. <选项 1，≤25 字>
+B. <选项 2，≤25 字>
+C. <选项 3，≤25 字>
+D. 自定义：由你来写下一秒发生的事
+
+⚠️ 选项部分只输出选项本身，不要写 XP 标签、不要写解释括号、不要写下一章预告。
+
+---
+
+## 五、输出格式
+
+> 严格按此结构，不要解释、不要 markdown 代码块。
+
+===标题===
+（8-22字，含角色名，网感句式，精准囊括主线文梗）
+
+===正文（高潮前）===
+（约1500-2000字，第一行直接是小说第一句，最后一行停在高潮截断点，中间不允许任何元注释/markdown标题/代码块）
+
+===选项===
+A. <选项 1，≤25 字>
+B. <选项 2，≤25 字>
+C. <选项 3，≤25 字>
+D. 自定义：由你来写下一秒发生的事
+
+===正文（高潮后续）===
+（约800-1200字，从截断点的下一秒接续，与截断前人物状态/情绪/张力完全一致，写完全文至结尾）
+
+⚠️ 选项部分**只输出选项本身**，不要写走向标签、不要写"下一章会发生什么"的预告、不要写任何解释性括号。
+
+---
+
+## 六、交付前自检
+
+### 标题
+- ☐ 标题含角色名
+- ☐ 标题是网感句式而非概括型
+- ☐ 标题精准囊括本篇主线文梗/核心张力
+- ☐ 标题字数 8-22 字
+
+### 正文（高潮前）
+- ☐ 女主一直用「你」，无"我/她/女主"指代
+- ☐ 「你」全程无姓名/外号
+- ☐ 「你」的亲属（父母/孩子/兄弟姐妹等）无姓名/小名/具体兴趣爱好/外貌描写，只用关系代称
+- ☐ 所有配角都是身份代称，没有给任何配角起名
+- ☐ 梦角家人没有作为剧情角色出场
+- ☐ 时代/场景物品一致（民国不出现手机/古代不出现群消息）
+- ☐ 没有 AI 词黑名单（喉结滚动/X 分 Y 分句/数字精确化生理动作）
+- ☐ 没有元分析文本（置信度/分析:/markdown标题/代码块/"【正文】"标识符）
+- ☐ 至少命中 2 项张力颗粒，且命中项写到了"读者能磕"的密度
+- ☐ 正文 60% 以上篇幅在「你×梦角」双人互动上
+- ☐ 截断点打在「你×梦角」的关系最紧绷处（高潮，非结尾）
+- ☐ 截断点不是闭环动作/抒情画面/外因焦点
+
+### 选项
+- ☐ 共 4 个选项，第 4 个固定为自定义
+- ☐ 每条 ≤ 25 字
+- ☐ 输出只有选项本身，没有走向标签、没有下一章预告
+- ☐ 前 3 个选项分布在不同 XP/代入感方向上
+- ☐ 第 4 选项文案必须为"自定义：由你来写下一秒发生的事"
+- ☐ 没有模糊感官动作（按胸口/摸他脸）
+- ☐ 没有纯心理描写、没有无指向动作
+- ☐ 紧贴当前截断点情境
+- ☐ 没有梦角家人作为剧情角色出现
+
+### 正文（高潮后续）
+- ☐ 与截断前人物状态/情绪/张力完全一致
+- ☐ 顺畅衔接截断点，无缝过渡
+- ☐ 写完完整的收尾（非草草了事）
+- ☐ 遵守与高潮前相同的全部铁律
+
+【文风指令词 - 额外约束】
+${stylePrompt}
+
+【负面词表 - 额外禁止项】
+${negativePrompt}
+
+【正文字数上限】≤ ${wordCountMax} 字`;
+      },
+      user: function(step2Result, previousModification) {
+        // step2Result 包含洗梗+改写的完整上下文，作为创作输入
+        let prompt = `请基于以下设定和大纲，创作第一章正文（带钩子结尾）+ 4 个互动选项：
+
+【创作输入】
+${step2Result}`;
+        if (previousModification) {
+          prompt += `\n\n【用户修改指令】\n${previousModification}`;
+        }
+        return prompt;
+      }
+    },
+
+    // ════════════════════════════════════════════════════════════
+    // 环节 4：自查 - 文风一致性检测
+    // ════════════════════════════════════════════════════════════
+    selfCheckStyle: {
+      system: function() {
+        return `你是一个严格的文风审核编辑。你的任务是逐段比对正文与文风指令词，评估文风一致性。
+
+你必须重点检测以下规则是否被违反：
+1. 句式节奏：是否出现连续3个及以上相同结构的短句排比？句子长短是否有交替？
+2. 破折号：是否使用了破折号（——）？无论什么用途都不允许。
+3. 否定句式：描写中是否出现"不是……而是……""没有……只有……"等先否定后肯定结构？
+4. 形容词堆砌：一个名词是否带了超过一个修饰成分？是否出现"xx的、xx的、xx的"连续叠加？
+5. 比喻密度：同一章节内比喻是否超过2处？是否连续使用"像""仿佛""如同"？
+6. 后置补语：是否出现"形容词+得+程度短语"结构（如"稳得让你恨""慢得发慌"）？
+7. 叠词量化：是否出现"一字一字""一道一道""一步一步"等叠词式量化重复？
+8. 精确数字：是否用精确数字制造真实感（如"三十二步""十九步"）？
+9. 禁用词"稳"和"那点"是否出现？
+
+【输出格式 - 严格遵守】
+===SCORE===
+（1-5分，5分为完全符合，4分以上算通过）
+
+===VIOLATIONS===
+（列出所有不符合文风指令词的片段，每条格式：原文片段 → 违反了哪条文风要求 → 修改建议）
+
+===SUMMARY===
+（一段话总结整体文风符合情况）`;
+      },
+      user: function(bodyText, stylePrompt) {
+        return `请评估以下正文是否符合给定的文风指令词：
+
+【文风指令词】
+${stylePrompt}
+
+【待检测正文】
+${bodyText}`;
+      }
+    },
+
+    // ════════════════════════════════════════════════════════════
+    // 环节 4：自查 - 负面词检测
+    // ════════════════════════════════════════════════════════════
+    selfCheckNegative: {
+      system: function() {
+        return `你是一个敏感内容检测专家。你的任务是检测正文中是否出现了负面词表中的词、近义表达或敏感桥段。
+
+重点检测项：
+1. 句式节奏类：连续3个及以上短句排比、相同结构词组连续3次以上
+2. 标点类：破折号（——）出现
+3. 否定句式类："不是……而是……""没有……只有……""不像……更像……"等
+4. 形容词类："xx的、xx的、xx的"连续叠加、"更白更滑更软"串联、"更强、更快"顿号连接
+5. 比喻类：同章超过2处比喻、连续使用"像""仿佛""如同"
+6. 数字类：精确数字描写（"三十二步""十九步""敲了三下"）
+7. 叠词类："一字一字""一道一道""一步一步""一下一下"
+8. 后置补语类："走得很稳""站得很直""笑得很轻"等动词+得+程度短语
+9. 特定禁用词："稳"作形容词、"那点"
+10. AI词黑名单：喉结滚动/下颌线/虹膜/指节泛白/信息素/克莱因蓝/鸢尾/雪松等
+
+【输出格式 - 严格遵守】
+===FOUND===
+（列出所有命中项，每条格式：原文片段 → 命中的负面词/近义表达 → 置信度(高/中/低)）
+
+===CLEAN===
+（如果没有命中任何负面词，输出"CLEAR"）`;
+      },
+      user: function(bodyText, negativePrompt) {
+        return `请检测以下正文是否包含负面词表中的词、近义表达或敏感桥段：
+
+【负面词表】
+${negativePrompt}
+
+【待检测正文】
+${bodyText}`;
+      }
+    },
+
+    // ════════════════════════════════════════════════════════════
+    // 环节 4：自动改写违规段落
+    // ════════════════════════════════════════════════════════════
+    autoRewrite: {
+      system: function(stylePrompt, negativePrompt) {
+        return `你是一个文风修润专家。你的任务是改写正文中的违规段落，使其符合文风指令词且不触犯负面词表。
+
+【文风指令词 - 必须遵守】
+${stylePrompt}
+
+【负面词表 - 禁止使用】
+${negativePrompt}
+
+【改写原则】
+1. 保留剧情骨架，仅替换表达方式
+2. 改写后的文字必须符合文风指令词中的所有规则
+3. 绝对不能出现负面词表中的任何词或近义表达
+4. 保持上下文连贯
+5. 句子长短交替，有呼吸感
+6. 绝不使用破折号
+7. 从正面直接描写，不用否定句式
+8. 比喻极克制，同一章节最多2处`;
+      },
+      user: function(bodyText, violations) {
+        return `请改写以下正文中的违规段落：
+
+【原文】
+${bodyText}
+
+【需要修改的问题】
+${violations}
+
+请输出完整的改写后正文（不要只输出修改的部分，输出全文）。`;
+      }
+    }
+  };
+
+
+  // ╔═══════════════════════════════════════════════════════════════╗
+  // ║  🔧 应用状态管理 (STATE MANAGEMENT)                         ║
+  // ╚═══════════════════════════════════════════════════════════════╝
+
+  const STORAGE_KEY = 'writing-pipeline-state';
+
+  // 默认状态
+  function getDefaultState() {
+    return {
+      config: {
+        stylePrompt: `去AI味写作原则：
+1. 句式节奏与变化：避免连续使用三个或以上的短句排成一串。也禁止将三个以上的短词组并列在一起。不允许把一连串的动作拆成细碎的多个短句断开，例："当晚你没有睡。你坐在床上，把灯全打开，等着。"改成："当晚你没有睡，把灯全打开了，坐在床上等着。"这条指令的优先级很高。让句子长短交替，段落内部有呼吸感，情感靠细节和独特的语言推进，而不是靠排比叠加。同一个段落中，句式要不断变化。禁止出现相同结构的词组或短句连续排列三次及以上。节奏可以偶尔紧凑，但不能形成机械的排比。
+2. 标点与连接方式：全文禁止使用破折号（——）。不论是用于转折、补充，还是解释，都不允许出现。所有原本由破折号承担的功能，请改用逗号、句号，或者通过自然的语序衔接完成。尤其禁止以下两种结构："——xxxx——"这种插在句子中间的补充说明；"xxxx——xxxxx"这种用破折号带出的解释性语句。
+3. 否定句式的处理：描写时，不允许使用先否定后肯定的写法。比如"不是……而是……""没有……只有……""不像……更像……"这类结构一律禁止。正文中也不能把"不是""没有""不会""不再"等否定词当作描写的手段。所有画面必须从正面直接切入，用肯定、直接的语言呈现。例外情况：人物对话中的否定表达属于正常口语，不受限制。
+4. 形容词与修饰的使用：一个名词最多只带一个修饰成分。禁止出现"xx的、xx的、xx的"这种连续叠加的形容结构。禁止连续堆砌短小的形容词，例如"皮肤更白更滑更软"这种用"更"串联的形式，或者"更强、更快、更敏锐"这种用逗号或顿号连接的连续短形容。也禁止将两字或三字的形容词单独成句，或者连续堆叠在一起。每一个形容词都必须放进完整的句子中展开，不能以词组形式独立出现。每个被使用的形容词，都应该是那个语境下无法被替代的。描写的力量来自精准，而不是数量。如果去掉某个修饰词后不影响信息表达，那它就是多余的。
+5. 比喻的使用节制：比喻要极其克制。同一章节内最多出现两处比喻，同一个喻体在全书中只能使用一次。禁止连续使用"像""仿佛""如同"等词串联出多个比喻，也禁止在相邻段落中密集堆叠比喻句。比喻只应该出现在感官最尖锐、最需要被定格的瞬间，成为场景的一个支点，而不是装饰。最好的比喻是读者几乎察觉不到它，却直接被那个画面击中。`,
+        negativePrompt: `一、句式节奏与变化：句子要长短交替，禁止将一组连续动作拆成多个独立短句。同一个主语在同一时间线上的连续动作，必须写在一个句子里，用逗号连接，保持动作链的完整性。不另起句子，不重复主语，不用句号把动作流截断。禁止连续使用三个或以上的短句排成一串。禁止将三个以上的短词组并列在一起。同一段落中句式必须不断变化，禁止出现相同结构的词组或短句连续排列三次及以上。情感要靠细节和具体的语言推进，不靠排比和叠加堆出来。节奏偶尔可以紧凑，但不能形成机械的排比感。禁止出现「形容词＋得＋程度短语」这类后置补语结构（比如"稳得让你恨""慢得发慌"）。全文禁止出现"稳"这个字作为形容词、也禁止出现"那点"。
+二、标点与连接方式：全文禁止使用破折号，无论用于转折、补充还是解释，一律不许出现。原本由破折号承担的功能，改用逗号、句号，或通过自然语序衔接完成。特别禁止这两种结构：句中插入的补充说明式破折号；以及用破折号带出解释句的写法。
+三、否定句式的处理：描写中禁止先否定后肯定的写法，例如"不是……而是……""没有……只有……""不像……更像……"一律不用。正文描写不得把"不是""没有""不会""不再"等否定词当作描写手段。所有画面从正面直接切入，用肯定、直接的语言呈现。例外：人物对话里的否定属于正常口语，不受限制。
+四、形容词与修饰的使用：一个名词最多只带一个修饰成分，禁止"xx的、xx的、xx的"这种连续叠加。禁止用"更"串联的连续短形容，比如"更白更滑更软"，也禁止用逗号、顿号连接的连续短形容，比如"更强、更快、更敏锐"。禁止将两字或三字形容词单独成句，或连续堆叠。每个形容词都要放进完整句子里展开，不能以词组形式独立出现。每个形容词都应是该语境下无法被替代的那一个。描写的力量来自精准，而非数量。删掉某个修饰词若不影响信息，它就是多余的。
+五、比喻的节制：比喻要极其克制。同一章节内最多两处比喻，同一个喻体全书只能用一次。禁止用"像""仿佛""如同"连续串出多个比喻，也禁止在相邻段落密集堆叠比喻。比喻只出现在感官最尖锐、最需要定格的瞬间，作为场景的支点而非装饰。最好的比喻读者几乎察觉不到，却被那个画面直接击中。
+六、具体数字与量化表达：禁止用精确数字制造真实感。例如"三十二步""十九步""三十七天""敲了三下""十几分钟后"这类计数式描写一律避免。时间、距离、次数、数量等用自然语言模糊处理，比如"走了一段""过了一会儿""住了一个多月"，除非该数字本身是情节关键信息。禁止"一字一字""一道一道""一步一步""一下一下"这类叠词式的量化重复结构。禁止"走得很稳""站得很直""笑得很轻"这类动词加"得"加程度短语的后置补语滥用。同类后置短语在全篇中要严格控制，不形成习惯性句尾。
+七、叙事思维：请根据角色的内心活动和即时反应，补充心理独白与情绪变化，使正文主线更贴近角色的本能反应与心理真实，而不仅仅是表面行为选择。每个场景里，主角必须有明确的、具体的欲求，哪怕只是"想要好天气"。事件之间用"因此/但是/所以"的逻辑推进，不用"然后"堆砌。放大关键时刻，一笔带过过渡动作。允许"转头他已经下楼"的跳跃。以角色的感官（眼耳鼻舌身）过滤世界，而非旁观者视角的客观记录。`,
+        model: 'deepseek-chat',
+        sourceMaterial: '',
+        sourceImages: [],
+        apiUrl: 'https://api.deepseek.com/v1',
+        apiKey: '',
+        maxRetry: 3,
+        wordCountMin: 1500,
+        wordCountMax: 3000,
+        exportDir: 'D:\\小说\\原文+选项'
+      },
+      steps: [
+        { id: 1, name: '洗梗', status: 'pending', result: '', history: [], editInstruction: '' },
+        { id: 2, name: '改写（场景拆解）', status: 'pending', result: '', history: [], editInstruction: '' },
+        { id: 3, name: '生正文', status: 'pending', result: { title: '', preClimax: '', options: '', postClimax: '' }, rawResult: '', history: [], editInstruction: '' },
+        { id: 4, name: '自查', status: 'pending', report: null, finalOutput: null, retryCount: 0, rewriteHistory: [], maxRetry: 3 }
+      ],
+      currentStep: 0, // 0-indexed: 0=洗梗, 1=改写, 2=生正文, 3=自查
+      configExpanded: true,
+      isRunning: false,
+      abortController: null,
+      maleLead: { name: '', tone: '', identity: '', relation: '', details: '', tensionTypes: [], taboos: '', notes: '' }
+    };
+  }
+
+  let STATE = getDefaultState();
+
+  // 状态持久化
+  function saveState() {
+    try {
+      const toSave = JSON.parse(JSON.stringify(STATE));
+      // 不保存 abortController 和 isRunning
+      delete toSave.abortController;
+      toSave.isRunning = false;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
+    } catch (e) {
+      // localStorage 溢出时，尝试不带图片保存
+      if (e.name === 'QuotaExceededError' || e.code === 22) {
+        try {
+          const toSave = JSON.parse(JSON.stringify(STATE));
+          delete toSave.abortController;
+          toSave.isRunning = false;
+          toSave.config.sourceImages = [];
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
+          showToast('⚠️ 图片过大，已清除本地缓存图片（页面刷新后需重新上传）', 'warning');
+        } catch (e2) {
+          console.warn('保存状态失败（即使不含图片）:', e2);
+        }
+      } else {
+        console.warn('保存状态失败:', e);
+      }
+    }
+  }
+
+  function loadState() {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        // 合并默认值（防止新增字段丢失）
+        STATE = { ...getDefaultState(), ...parsed };
+        STATE.config = { ...getDefaultState().config, ...parsed.config };
+        STATE.maleLead = { ...getDefaultState().maleLead, ...(parsed.maleLead || {}) };
+        STATE.isRunning = false;
+        STATE.abortController = null;
+        return true;
+      }
+    } catch (e) {
+      console.warn('加载状态失败:', e);
+    }
+    return false;
+  }
+
+  // 状态机转换
+  function setStepStatus(stepIndex, newStatus) {
+    STATE.steps[stepIndex].status = newStatus;
+    saveState();
+    renderAll();
+  }
+
+  // 回滚后续步骤
+  function rollbackFrom(stepIndex) {
+    for (let i = stepIndex; i < STATE.steps.length; i++) {
+      STATE.steps[i].status = 'pending';
+      if (i === 3) {
+        STATE.steps[i].report = null;
+        STATE.steps[i].finalOutput = null;
+        STATE.steps[i].retryCount = 0;
+      } else {
+        STATE.steps[i].result = i === 2 ? { title: '', preClimax: '', options: '', postClimax: '' } : '';
+        STATE.steps[i].rawResult = '';
+      }
+    }
+    saveState();
+    renderAll();
+  }
+
+
+  // ╔═══════════════════════════════════════════════════════════════╗
+  // ║  📊 文本相似度计算 (SIMILARITY CHECK)                         ║
+  // ╚═══════════════════════════════════════════════════════════════╝
+
+  function computeSimilarity(text1, text2) {
+    // 字符级 bigram 重叠率（Jaccard 系数）
+    const normalize = s => s.replace(/[\s\n\r，。！？、；：""''（）【】《》…—\u3000]/g, '').toLowerCase();
+    const a = normalize(text1);
+    const b = normalize(text2);
+    if (!a || !b || a.length < 4 || b.length < 4) return 0;
+    const getBigrams = s => { const bg = new Set(); for (let i = 0; i < s.length - 1; i++) bg.add(s.substring(i, i + 2)); return bg; };
+    const bgA = getBigrams(a);
+    const bgB = getBigrams(b);
+    let intersection = 0;
+    for (const g of bgA) { if (bgB.has(g)) intersection++; }
+    return intersection / Math.max(bgA.size, bgB.size);
+  }
+
+  // ╔═══════════════════════════════════════════════════════════════╗
+  // ║  🖼️ 图片素材处理 (IMAGE HANDLING)                             ║
+  // ╚═══════════════════════════════════════════════════════════════╝
+
+  const MAX_IMAGES = 5;
+  const IMAGE_MAX_WIDTH = 1200;
+  const IMAGE_QUALITY = 0.8;
+
+  function compressImage(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('读取图片失败'));
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('解析图片失败'));
+        img.onload = () => {
+          let w = img.width, h = img.height;
+          if (w > IMAGE_MAX_WIDTH) { h = Math.round(h * IMAGE_MAX_WIDTH / w); w = IMAGE_MAX_WIDTH; }
+          const canvas = document.createElement('canvas');
+          canvas.width = w; canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL('image/jpeg', IMAGE_QUALITY);
+          resolve({ data: dataUrl.split(',')[1], mediaType: 'image/jpeg', name: file.name || 'pasted.png', width: w, height: h });
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function addImageFile(file) {
+    if (STATE.config.sourceImages.length >= MAX_IMAGES) {
+      showToast(`❌ 最多上传 ${MAX_IMAGES} 张图片`, 'error'); return;
+    }
+    try {
+      const img = await compressImage(file);
+      STATE.config.sourceImages.push(img);
+      renderImageThumbnails();
+      saveState();
+      showToast('📷 已添加图片');
+    } catch (e) {
+      showToast(`❌ 图片处理失败: ${e.message}`, 'error');
+    }
+  }
+
+  function removeImage(index) {
+    STATE.config.sourceImages.splice(index, 1);
+    renderImageThumbnails();
+    saveState();
+  }
+
+  function renderImageThumbnails() {
+    const container = document.getElementById('imageThumbnails');
+    const zone = document.getElementById('imageUploadZone');
+    if (!container) return;
+    container.innerHTML = STATE.config.sourceImages.map((img, i) =>
+      `<div class="image-thumb">
+        <img src="data:${img.mediaType};base64,${img.data}" alt="${img.name}">
+        <div class="image-thumb-del" onclick="event.stopPropagation();removeImage(${i})">✕</div>
+      </div>`
+    ).join('');
+    // 有图片时收起上传区
+    if (zone) {
+      zone.classList.toggle('has-images', STATE.config.sourceImages.length > 0);
+    }
+  }
+
+  function handleSourcePaste(e) {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of items) {
+      if (item.type.startsWith('image/')) {
+        e.preventDefault();
+        addImageFile(item.getAsFile());
+        return;
+      }
+    }
+  }
+
+  function handleImageFiles(files) {
+    for (const f of files) {
+      if (f.type.startsWith('image/')) addImageFile(f);
+    }
+    document.getElementById('imageFileInput').value = '';
+  }
+
+  function handleDragOver(e) {
+    e.preventDefault();
+    e.currentTarget.classList.add('drag-over');
+  }
+
+  function handleDragLeave(e) {
+    e.currentTarget.classList.remove('drag-over');
+  }
+
+  function handleImageDrop(e) {
+    e.preventDefault();
+    e.currentTarget.classList.remove('drag-over');
+    const files = e.dataTransfer?.files;
+    if (files) handleImageFiles(files);
+  }
+
+  // 判断当前模型是否支持视觉（图片输入）
+  function modelSupportsVision() {
+    const model = STATE.config.model === 'custom'
+      ? (document.getElementById('customModel')?.value || '')
+      : STATE.config.model;
+    const m = model.toLowerCase();
+    return /^(gpt-4o|claude)/.test(m) || m.includes('qwen3') || m.includes('vl');
+  }
+
+  // ╔═══════════════════════════════════════════════════════════════╗
+  // ║  🤖 LLM API 客户端 (LLM CLIENT)                             ║
+  // ╚═══════════════════════════════════════════════════════════════╝
+
+  async function callLLM(messages, options = {}) {
+    const { apiUrl, apiKey, model } = STATE.config;
+    // Venus 模型：去掉 -venus 后缀，还原为真实模型 ID
+    let selectedModel = model === 'custom'
+      ? document.getElementById('customModel')?.value || 'deepseek-chat'
+      : model;
+    if (selectedModel.endsWith('-venus')) {
+      selectedModel = selectedModel.replace(/-venus$/, '');
+    }
+
+    if (!apiUrl || !apiKey) {
+      throw new Error('请先配置 API URL 和 API Key（展开配置面板填写）');
+    }
+
+    const controller = new AbortController();
+    STATE.abortController = controller;
+
+    // 判断是否为 Anthropic 原生 API（协议不同）
+    // 注意：通过 Venus 使用 Claude 走 OpenAI 兼容格式，不算 Anthropic 原生
+    const isAnthropic = apiUrl.includes('anthropic.com');
+    // 判断是否为 Claude 代理模式（Claude 模型但走 OpenAI 兼容代理，支持 cache_control）
+    const isClaudeProxy = !isAnthropic && /^claude/i.test(selectedModel);
+
+    // 检测是否通过本地服务器运行（如果是，走代理避免 CORS）
+    const useProxy = location.protocol !== 'file:' && location.hostname === 'localhost' && location.port === '8787';
+
+    // ★ 图片注入：如果需要包含素材图片，将 user 消息的 content 从字符串转为多模态数组
+    const images = (options.includeImages && STATE.config.sourceImages?.length > 0) ? STATE.config.sourceImages : [];
+    if (images.length > 0 && !modelSupportsVision()) {
+      console.warn('当前模型可能不支持图片输入，但仍尝试发送');
+    }
+
+    let endpoint, headers, body;
+
+    if (isAnthropic) {
+      // Anthropic 原生 API 格式
+      const actualEndpoint = `${apiUrl.replace(/\/$/, '')}/messages`;
+      headers = {
+        'Content-Type': 'application/json',
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01'
+      };
+      // 转换 OpenAI messages 格式到 Anthropic 格式
+      const systemMsg = messages.find(m => m.role === 'system');
+      const userMsgs = messages.filter(m => m.role !== 'system');
+      // ★ 注入图片到 user 消息
+      const finalUserMsgs = images.length > 0
+        ? userMsgs.map(msg => {
+            if (msg.role === 'user' && typeof msg.content === 'string') {
+              const arr = [{ type: 'text', text: msg.content }];
+              images.forEach(img => arr.push({ type: 'image', source: { type: 'base64', media_type: img.mediaType, data: img.data } }));
+              return { ...msg, content: arr };
+            }
+            return msg;
+          })
+        : userMsgs;
+      body = JSON.stringify({
+        model: selectedModel,
+        system: systemMsg?.content || '',
+        messages: finalUserMsgs,
+        max_tokens: options.maxTokens || 8192,
+        stream: true
+      });
+      endpoint = useProxy ? '/api/proxy' : actualEndpoint;
+      if (useProxy) {
+        headers = { 'Content-Type': 'application/json' };
+        body = JSON.stringify({ endpoint: actualEndpoint, headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }, body });
+      }
+    } else if (isClaudeProxy) {
+      // Claude 代理模式：OpenAI 兼容格式 + Anthropic cache_control 扩展
+      const actualEndpoint = `${apiUrl.replace(/\/$/, '')}/chat/completions`;
+      headers = {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${apiKey}`
+      };
+
+      // 将 messages 转换为支持 cache_control 的格式
+      const claudeMessages = messages.map((msg, idx) => {
+        const isLast = idx === messages.length - 1;
+        if (msg.role === 'system') {
+          // system 消息：content 转为数组 + cache_control（首次缓存 system prompt）
+          return {
+            role: 'system',
+            content: [{
+              type: 'text',
+              text: typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content),
+              cache_control: { type: 'ephemeral' }
+            }]
+          };
+        } else if (isLast && msg.role === 'user') {
+          // 最后一条 user 消息：content 转为数组 + cache_control（缓存上下文）
+          const textItem = {
+            type: 'text',
+            text: typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content),
+            cache_control: { type: 'ephemeral' }
+          };
+          // ★ 注入图片（image_url 格式，在文本之前）
+          const imgItems = images.map(img => ({
+            type: 'image_url',
+            image_url: { url: `data:${img.mediaType};base64,${img.data}` }
+          }));
+          return {
+            role: msg.role,
+            content: [...imgItems, textItem]
+          };
+        } else {
+          // 其他消息：保持原样
+          return msg;
+        }
+      });
+
+      body = JSON.stringify({
+        model: selectedModel,
+        messages: claudeMessages,
+        temperature: options.temperature ?? 0.7,
+        max_tokens: options.maxTokens || 10240,
+        stream: true
+      });
+      endpoint = useProxy ? '/api/proxy' : actualEndpoint;
+      if (useProxy) {
+        headers = { 'Content-Type': 'application/json' };
+        body = JSON.stringify({ endpoint: actualEndpoint, headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` }, body });
+      }
+    } else {
+      // OpenAI 兼容格式
+      const actualEndpoint = `${apiUrl.replace(/\/$/, '')}/chat/completions`;
+      headers = {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${apiKey}`
+      };
+      // ★ 注入图片到 user 消息
+      const finalMessages = images.length > 0
+        ? messages.map(msg => {
+            if (msg.role === 'user' && typeof msg.content === 'string') {
+              const arr = [{ type: 'text', text: msg.content }];
+              images.forEach(img => arr.push({ type: 'image_url', image_url: { url: `data:${img.mediaType};base64,${img.data}` } }));
+              return { ...msg, content: arr };
+            }
+            return msg;
+          })
+        : messages;
+      body = JSON.stringify({
+        model: selectedModel,
+        messages: finalMessages,
+        temperature: options.temperature || 0.7,
+        max_tokens: options.maxTokens || 8192,
+        stream: true
+      });
+      endpoint = useProxy ? '/api/proxy' : actualEndpoint;
+      if (useProxy) {
+        headers = { 'Content-Type': 'application/json' };
+        body = JSON.stringify({ endpoint: actualEndpoint, headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` }, body });
+      }
+    }
+
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body,
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      const err = await response.text();
+      throw new Error(`API 请求失败 (${response.status}): ${err}`);
+    }
+
+    // 流式读取
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let fullText = '';
+    let buffer = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed === 'data: [DONE]') continue;
+        if (!trimmed.startsWith('data: ')) continue;
+
+        try {
+          const json = JSON.parse(trimmed.slice(6));
+          let delta = '';
+
+          if (isAnthropic) {
+            // Anthropic SSE 格式: { type: "content_block_delta", delta: { text: "..." } }
+            if (json.type === 'content_block_delta' && json.delta?.text) {
+              delta = json.delta.text;
+            }
+          } else {
+            // OpenAI SSE 格式: { choices: [{ delta: { content: "..." } }] }
+            delta = json.choices?.[0]?.delta?.content || '';
+          }
+
+          if (delta) {
+            fullText += delta;
+            // 实时更新 UI
+            if (options.onChunk) options.onChunk(fullText);
+          }
+        } catch (e) {
+          // 忽略解析错误
+        }
+      }
+    }
+
+    return fullText;
+  }
+
+  // 停止当前运行
+  function stopRunning() {
+    if (STATE.abortController) {
+      STATE.abortController.abort();
+      STATE.abortController = null;
+    }
+    STATE.isRunning = false;
+    saveState();
+    renderAll();
+  }
+
+
+  // ╔═══════════════════════════════════════════════════════════════╗
+  // ║  🎨 UI 渲染 (UI RENDERING)                                  ║
+  // ╚═══════════════════════════════════════════════════════════════╝
+
+  function renderAll() {
+    renderStepNav();
+    renderMainContent();
+    renderHistory();
+    syncConfigUI();
+  }
+
+  // ── 步骤导航 ──
+  function renderStepNav() {
+    const nav = document.getElementById('stepNav');
+    nav.innerHTML = STATE.steps.map((step, i) => {
+      const isActive = i === STATE.currentStep;
+      const statusClass = step.status === 'confirmed' ? 'step-done'
+        : step.status === 'running' ? 'step-running'
+        : step.status === 'produced' ? 'step-active'
+        : 'step-pending';
+      const statusIcon = step.status === 'confirmed' ? '✓'
+        : step.status === 'running' ? '⏳'
+        : step.status === 'produced' ? '✎'
+        : (i + 1);
+      const arrow = i < STATE.steps.length - 1
+        ? '<svg class="w-4 h-4 text-textMuted flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>'
+        : '';
+      return `
+        <button onclick="goToStep(${i})"
+          class="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all cursor-pointer ${statusClass} ${isActive ? 'ring-2 ring-accent/50' : ''}">
+          <span class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${step.status === 'confirmed' ? 'bg-white/20' : ''}">${statusIcon}</span>
+          ${step.name}
+        </button>
+        ${arrow}
+      `;
+    }).join('');
+  }
+
+  // ── 主内容区 ──
+  function renderMainContent() {
+    const container = document.getElementById('mainContent');
+    const stepIndex = STATE.currentStep;
+    const step = STATE.steps[stepIndex];
+
+    if (stepIndex === 3) {
+      container.innerHTML = renderSelfCheckStep();
+      return;
+    }
+
+    const isStep3 = stepIndex === 2;
+    const resultText = isStep3 ? (step.rawResult || '') : (step.result || '');
+    const canRun = !STATE.isRunning && step.status !== 'running';
+    const canConfirm = step.status === 'produced' || step.status === 'confirmed';
+    const isRunning = step.status === 'running';
+
+    let resultArea = '';
+    if (isStep3) {
+      resultArea = renderStep3Result();
+    } else {
+      resultArea = `
+        <div class="mb-4">
+          <label class="config-label mb-2">📋 ${step.name}结果</label>
+          <textarea id="stepResult" class="w-full editable-area" rows="14"
+            placeholder="${isRunning ? '正在生成...' : '运行后结果将在此显示，也可直接编辑'}"
+            ${isRunning ? 'readonly' : ''}
+            oninput="onResultEdit()">${resultText}</textarea>
+        </div>
+      `;
+    }
+
+    // 环节2需要额外渲染男主设定模块
+    const maleLeadModule = stepIndex === 1 ? renderMaleLeadModule() : '';
+
+    container.innerHTML = `
+      <div class="fade-in">
+        <!-- 步骤标题 -->
+        <div class="flex items-center justify-between mb-4">
+          <div class="flex items-center gap-3">
+            <h2 class="text-xl font-bold">${getStepEmoji(stepIndex)} 环节 ${stepIndex + 1}：${step.name}</h2>
+            <span class="tag ${step.status === 'confirmed' ? 'tag-pass' : step.status === 'produced' ? 'tag-warn' : step.status === 'running' ? 'tag-warn' : 'tag-fail'}">
+              ${statusLabel(step.status)}
+            </span>
+          </div>
+          ${STATE.isRunning ? '<span class="text-sm text-warning streaming-cursor">生成中</span>' : ''}
+        </div>
+
+        <!-- 输入来源提示 -->
+        <div class="sub-block mb-4">
+          <div class="sub-block-label">📥 输入来源</div>
+          <p class="text-sm text-textSecondary">
+            ${stepIndex === 0 ? '全局配置 → 原始素材' : `环节 ${stepIndex} 的最终确认结果`}
+          </p>
+          ${stepIndex > 0 ? `<div class="mt-2 text-xs text-textMuted bg-bg rounded p-2 max-h-20 overflow-y-auto">${truncate(typeof STATE.steps[stepIndex - 1].result === 'string' ? STATE.steps[stepIndex - 1].result : (STATE.steps[stepIndex - 1].result?.preClimax || STATE.steps[stepIndex - 1].result?.body || '（上游环节尚未完成）'), 200)}</div>` : ''}
+        </div>
+
+        <!-- 男主设定模块（仅环节2） -->
+        ${maleLeadModule}
+
+        <!-- 结果展示 -->
+        ${resultArea}
+
+        <!-- 修改指令输入框 -->
+        <div class="mb-4">
+          <label class="config-label mb-2">💬 修改指令（可选）</label>
+          <textarea id="editInstruction" class="config-input" rows="2"
+            placeholder="输入自然语言修改要求，如"再狠一点""去掉第3条""标题再悬疑一点"...">${step.editInstruction || ''}</textarea>
+        </div>
+
+        <!-- 操作按钮 -->
+        <div class="flex items-center gap-3 flex-wrap">
+          ${step.status === 'pending' ? `
+            <button onclick="rerunStep(${stepIndex})" class="btn btn-primary" ${canRun ? '' : 'disabled'}>
+              ▶ 运行本步
+            </button>
+          ` : `
+            <button onclick="modifyStep(${stepIndex})" class="btn btn-primary" ${canRun ? '' : 'disabled'}>
+              ✏️ 按指令修改
+            </button>
+            <button onclick="rerunStep(${stepIndex})" class="btn btn-warning" ${canRun ? '' : 'disabled'}>
+              🔄 重新运行
+            </button>
+          `}
+          ${stepIndex < 2 ? `
+            <button onclick="confirmAndNext(${stepIndex})" class="btn btn-success" ${canConfirm ? '' : 'disabled'}>
+              ✅ 确认并继续
+            </button>
+          ` : `
+            <button onclick="confirmAndSelfCheck()" class="btn btn-success" ${canConfirm ? '' : 'disabled'}>
+              ✅ 确认并进入自查
+            </button>
+          `}
+          ${STATE.isRunning ? `
+            <button onclick="stopRunning()" class="btn btn-danger">
+              ⏹️ 停止
+            </button>
+          ` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  // ── 步骤 3 的分块展示 ──
+  function renderStep3Result() {
+    const step = STATE.steps[2];
+    const r = step.result || { title: '', preClimax: '', options: '', postClimax: '' };
+    const isRunning = step.status === 'running';
+
+    return `
+      <div class="space-y-3 mb-4">
+        <!-- 标题 -->
+        <div class="sub-block">
+          <div class="sub-block-label">🏷️ 网感标题（含角色名，精准囊括主线文梗）</div>
+          <input id="step3Title" type="text" class="w-full bg-bg border border-border rounded p-3 text-base font-semibold leading-relaxed"
+            ${isRunning ? 'readonly' : ''} oninput="onStep3FieldEdit('title')" value="${escapeAttr(r.title || '')}" placeholder="如：变成丧尸是会被顾时夜圈养起来的">
+        </div>
+
+        <!-- 正文（高潮前） -->
+        <div class="sub-block">
+          <div class="sub-block-label">📖 正文（高潮前，写到最紧绷处截断）</div>
+          <textarea id="step3PreClimax" class="w-full bg-bg border border-border rounded p-3 text-sm leading-relaxed"
+            rows="16" ${isRunning ? 'readonly' : ''} oninput="onStep3FieldEdit('preClimax')">${r.preClimax || ''}</textarea>
+        </div>
+
+        <!-- 互动选项 -->
+        <div class="sub-block">
+          <div class="sub-block-label">🎮 互动选项（4 条，不同 XP/代入感方向）</div>
+          <textarea id="step3Options" class="w-full bg-bg border border-border rounded p-3 text-sm"
+            rows="4" ${isRunning ? 'readonly' : ''} oninput="onStep3FieldEdit('options')">${r.options || ''}</textarea>
+        </div>
+
+        <!-- 正文（高潮后续） -->
+        <div class="sub-block">
+          <div class="sub-block-label">📖 正文（高潮后续，截断点后继续写完全文）</div>
+          <textarea id="step3PostClimax" class="w-full bg-bg border border-border rounded p-3 text-sm leading-relaxed"
+            rows="10" ${isRunning ? 'readonly' : ''} oninput="onStep3FieldEdit('postClimax')">${r.postClimax || ''}</textarea>
+        </div>
+      </div>
+    `;
+  }
+
+  // ── 自查步骤 ──
+  function renderSelfCheckStep() {
+    const step = STATE.steps[3];
+    const report = step.report;
+    const rewriteHistory = step.rewriteHistory || [];
+    const maxRetry = step.maxRetry || 3;
+
+    if (!report && step.status === 'pending') {
+      return `
+        <div class="fade-in text-center py-16">
+          <div class="text-4xl mb-4">🔍</div>
+          <h2 class="text-xl font-bold mb-2">环节 4：AI 自查</h2>
+          <p class="text-textSecondary mb-6">请先完成环节 3 并确认，然后点击下方按钮启动自查</p>
+          <button onclick="runSelfCheck()" class="btn btn-primary" ${STATE.isRunning ? 'disabled' : ''}>
+            🚀 启动自查
+          </button>
+        </div>
+      `;
+    }
+
+    if (step.status === 'running') {
+      return `
+        <div class="fade-in text-center py-16">
+          <div class="text-4xl mb-4 streaming-cursor">🔍</div>
+          <h2 class="text-xl font-bold mb-2">自查进行中...</h2>
+          <p class="text-textSecondary mb-2">第 ${step.retryCount + 1} 轮检查（最多 ${maxRetry} 轮）</p>
+          <button onclick="stopRunning()" class="btn btn-danger">⏹️ 停止</button>
+        </div>
+      `;
+    }
+
+    // 有报告
+    const styleScore = report?.styleScore || 0;
+    const negativeHit = report?.negativeHit || false;
+    const passed = report?.passed || false;
+    const reachedLimit = !passed && rewriteHistory.length >= maxRetry;
+
+    // 计算哪些卡片应该默认展开
+    const latestRound = rewriteHistory.length > 0 ? rewriteHistory.length - 1 : -1;
+    const passedRound = rewriteHistory.findIndex(h => h.passed);
+
+    return `
+      <div class="fade-in">
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="text-xl font-bold">🔍 环节 4：AI 自查报告</h2>
+          <span class="tag ${passed ? 'tag-pass' : reachedLimit ? 'tag-fail' : 'tag-fail'}">${passed ? '✅ 通过' : reachedLimit ? '⚠️ 达到上限' : '❌ 未通过'}</span>
+        </div>
+
+        <!-- 最新一轮的自查摘要 -->
+        <div class="sub-block mb-4">
+          <div class="sub-block-label">📊 文风一致性评分</div>
+          <div class="flex items-center gap-4 mb-2">
+            <span class="text-3xl font-bold ${styleScore >= 4 ? 'check-pass' : styleScore >= 3 ? 'check-warn' : 'check-fail'}">${styleScore}</span>
+            <span class="text-textMuted">/ 5</span>
+            <div class="flex-1">
+              <div class="score-bar">
+                <div class="score-fill ${styleScore >= 4 ? 'bg-success' : styleScore >= 3 ? 'bg-warning' : 'bg-danger'}" style="width: ${styleScore * 20}%"></div>
+              </div>
+            </div>
+          </div>
+          ${report?.styleViolations ? `
+            <div class="mt-3 text-sm">
+              <p class="font-semibold text-textSecondary mb-1">不符片段：</p>
+              <div class="bg-bg rounded p-3 text-textSecondary whitespace-pre-wrap text-xs max-h-40 overflow-y-auto">${report.styleViolations}</div>
+            </div>
+          ` : ''}
+          ${report?.styleSummary ? `
+            <div class="mt-2 text-sm text-textSecondary">${report.styleSummary}</div>
+          ` : ''}
+        </div>
+
+        <!-- 负面词检测 -->
+        <div class="sub-block mb-4">
+          <div class="sub-block-label">🚫 负面词检测</div>
+          <span class="tag ${negativeHit ? 'tag-fail' : 'tag-pass'} mb-2">${negativeHit ? '发现违规' : '全部通过'}</span>
+          ${report?.negativeFound ? `
+            <div class="mt-2 text-sm bg-bg rounded p-3 text-textSecondary whitespace-pre-wrap text-xs max-h-40 overflow-y-auto">${report.negativeFound}</div>
+          ` : ''}
+        </div>
+
+        <!-- ═══ 改写历史卡片 ═══ -->
+        ${rewriteHistory.length > 0 ? `
+          <div class="sub-block mb-4">
+            <div class="sub-block-label">🔄 自查改写历史（${rewriteHistory.length} 轮，最多 ${maxRetry} 轮）</div>
+            <div class="space-y-2" id="rewriteHistoryCards">
+              ${rewriteHistory.map((h, i) => {
+                const isLatest = i === latestRound;
+                const isPassed = h.passed;
+                const isLimit = !h.passed && i === rewriteHistory.length - 1 && reachedLimit;
+                const defaultExpanded = isLatest || isPassed;
+                const roundLabel = `第 ${h.round} 轮自查`;
+                const conclusionTag = h.passed
+                  ? '<span class="tag tag-pass">✅ 通过</span>'
+                  : isLimit
+                    ? '<span class="tag tag-fail">🚫 已达上限，请人工介入</span>'
+                    : '<span class="tag tag-fail">❌ 不通过</span>';
+
+                return `
+                  <div class="rewrite-card ${defaultExpanded ? 'expanded' : ''} ${isLimit ? 'reached-limit' : ''}" data-index="${i}">
+                    <div class="rewrite-card-header" onclick="toggleRewriteCard(${i})">
+                      <div class="flex items-center gap-2">
+                        <span class="text-sm font-semibold">${roundLabel}</span>
+                        <span class="text-xs text-textMuted">${h.timestamp || ''}</span>
+                        ${conclusionTag}
+                      </div>
+                      <div class="flex items-center gap-2">
+                        <span class="text-xs text-textMuted">文风评分: ${h.styleScore}/5</span>
+                        <span class="text-textMuted text-xs">${defaultExpanded ? '▼' : '▶'}</span>
+                      </div>
+                    </div>
+                    <div class="rewrite-card-body">
+                      <!-- 自查报告 -->
+                      <div class="mb-3">
+                        <p class="text-xs font-semibold text-textSecondary mb-1">▎自查报告</p>
+                        ${h.styleViolations ? `
+                          <div class="text-xs text-textSecondary bg-bg rounded p-2 mb-1">
+                            <p class="font-medium mb-1">文风不符片段：</p>
+                            <div class="whitespace-pre-wrap max-h-32 overflow-y-auto">${h.styleViolations}</div>
+                          </div>
+                        ` : '<p class="text-xs text-textMuted">无文风违规</p>'}
+                        ${h.negativeHit && h.negativeFound ? `
+                          <div class="text-xs text-textSecondary bg-bg rounded p-2">
+                            <p class="font-medium mb-1">负面词命中：</p>
+                            <div class="whitespace-pre-wrap max-h-32 overflow-y-auto">${h.negativeFound}</div>
+                          </div>
+                        ` : '<p class="text-xs text-textMuted">无负面词命中</p>'}
+                      </div>
+
+                      <!-- 本轮改写后正文 -->
+                      <div class="mb-3">
+                        <p class="text-xs font-semibold text-textSecondary mb-1">▎本轮改写后正文</p>
+                        <div class="text-xs text-textSecondary bg-bg rounded p-2 whitespace-pre-wrap max-h-48 overflow-y-auto">${h.body || '（空）'}</div>
+                      </div>
+
+                      <!-- Diff -->
+                      ${h.previousBody && h.previousBody !== h.body ? `
+                        <div class="mb-3">
+                          <div class="flex items-center gap-2 mb-1">
+                            <p class="text-xs font-semibold text-textSecondary">▎与上一轮 Diff</p>
+                            <button onclick="event.stopPropagation(); toggleDiff(${i})" class="text-xs text-accent hover:underline">查看 Diff</button>
+                          </div>
+                          <div id="diff-${i}" class="text-xs bg-bg rounded p-2 whitespace-pre-wrap max-h-48 overflow-y-auto hidden">${computeDiffHTML(h.previousBody, h.body)}</div>
+                        </div>
+                      ` : ''}
+
+                      <!-- 采用此版本 -->
+                      ${!h.passed ? `
+                        <button onclick="event.stopPropagation(); adoptRewriteVersion(${i})" class="btn btn-ghost text-xs">📌 采用此版本作为最终稿</button>
+                      ` : ''}
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        ` : ''}
+
+        <!-- 当前正文预览 -->
+        <div class="sub-block mb-4">
+          <div class="sub-block-label">📖 当前正文（经改写后）</div>
+          <div class="bg-bg rounded p-3 text-sm text-textSecondary whitespace-pre-wrap max-h-60 overflow-y-auto">${getStep3FullBody() || '（空）'}</div>
+        </div>
+
+        <!-- 操作按钮 -->
+        <div class="flex items-center gap-3">
+          ${passed ? `
+            <button onclick="showFinalOutput()" class="btn btn-success">📄 查看最终稿</button>
+            <button onclick="showExportModal()" class="btn btn-primary">📤 导出</button>
+          ` : `
+            <button onclick="runSelfCheck()" class="btn btn-warning" ${STATE.isRunning ? 'disabled' : ''}>🔁 继续自查</button>
+            <button onclick="showFinalOutput()" class="btn btn-ghost">查看当前稿</button>
+          `}
+        </div>
+      </div>
+    `;
+  }
+
+  // 切换改写历史卡片展开/折叠
+  function toggleRewriteCard(index) {
+    const card = document.querySelector(`.rewrite-card[data-index="${index}"]`);
+    if (!card) return;
+    card.classList.toggle('expanded');
+    const arrow = card.querySelector('.rewrite-card-header span:last-child');
+    if (arrow) arrow.textContent = card.classList.contains('expanded') ? '▼' : '▶';
+  }
+
+  // 切换 Diff 显示
+  function toggleDiff(index) {
+    const el = document.getElementById(`diff-${index}`);
+    if (!el) return;
+    el.classList.toggle('hidden');
+  }
+
+  // 采用某轮改写版本作为最终稿
+  function adoptRewriteVersion(index) {
+    const history = STATE.steps[3].rewriteHistory;
+    if (!history || !history[index]) return;
+    const chosen = history[index];
+
+    // 更新正文（改写结果是完整正文，放入 preClimax）
+    STATE.steps[2].result.preClimax = chosen.body;
+    STATE.steps[2].result.postClimax = '';
+    STATE.steps[2].rawResult = chosen.body;
+
+    // 标记该轮为通过（覆盖原状态）
+    chosen.passed = true;
+
+    // 更新自查状态
+    STATE.steps[3].report = STATE.steps[3].report || {};
+    STATE.steps[3].report.passed = true;
+    STATE.steps[3].status = 'produced';
+    STATE.steps[3].finalOutput = buildFinalOutput(chosen.body);
+
+    saveState();
+    renderAll();
+    showToast('✅ 已采用第 ' + chosen.round + ' 轮版本作为最终稿');
+  }
+
+  // 简易 Diff：逐行对比，返回带高亮的 HTML
+  function computeDiffHTML(oldText, newText) {
+    const oldLines = (oldText || '').split('\n');
+    const newLines = (newText || '').split('\n');
+
+    // 使用简单的 LCS 风格逐行对比
+    const result = [];
+    const maxLen = Math.max(oldLines.length, newLines.length);
+
+    // 构建简易 diff：逐行比较
+    let oi = 0, ni = 0;
+    while (oi < oldLines.length || ni < newLines.length) {
+      const oldLine = oi < oldLines.length ? oldLines[oi] : null;
+      const newLine = ni < newLines.length ? newLines[ni] : null;
+
+      if (oldLine !== null && newLine !== null && oldLine === newLine) {
+        result.push(escapeHtml(oldLine));
+        oi++; ni++;
+      } else {
+        // 查找 newLine 是否在 old 中后续出现
+        const oldIdx = oldLine !== null ? oldLines.indexOf(newLine, oi + 1) : -1;
+        const newIdx = newLine !== null ? newLines.indexOf(oldLine, ni + 1) : -1;
+
+        if (oldLine !== null && (newLine === null || oldIdx <= newIdx || newIdx === -1)) {
+          // old 有但 new 没有（或顺序不同）→ 视为删除
+          if (newLine !== null && oldLine !== newLine) {
+            result.push(`<span class="diff-del">${escapeHtml(oldLine)}</span>`);
+            result.push(`<span class="diff-add">${escapeHtml(newLine)}</span>`);
+            oi++; ni++;
+          } else {
+            result.push(`<span class="diff-del">${escapeHtml(oldLine)}</span>`);
+            oi++;
+          }
+        } else if (newLine !== null) {
+          result.push(`<span class="diff-add">${escapeHtml(newLine)}</span>`);
+          ni++;
+        }
+      }
+    }
+
+    return result.join('\n');
+  }
+
+  function escapeHtml(str) {
+    return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  // ── 历史版本 ──
+  function renderHistory() {
+    const step = STATE.steps[STATE.currentStep];
+    const panel = document.getElementById('historyPanel');
+    const count = document.getElementById('historyCount');
+    const history = step.history || [];
+
+    count.textContent = `(${history.length})`;
+
+    if (history.length === 0) {
+      panel.innerHTML = '<p class="text-xs text-textMuted">暂无历史记录</p>';
+      return;
+    }
+
+    panel.innerHTML = history.map((item, i) => `
+      <div class="history-item ${item.isActive ? 'active' : ''}" onclick="loadHistory(${i})">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium">v${history.length - i}</span>
+          <span class="text-xs text-textMuted">${item.timestamp || ''}</span>
+        </div>
+        <p class="text-xs text-textMuted mt-1 line-clamp-2">${truncate(item.summary || item.result?.substring(0, 80) || '', 60)}</p>
+      </div>
+    `).join('');
+  }
+
+  // ── 配置区同步 ──
+  function syncConfigUI() {
+    document.getElementById('stylePrompt').value = STATE.config.stylePrompt;
+    document.getElementById('negativePrompt').value = STATE.config.negativePrompt;
+    document.getElementById('sourceMaterial').value = STATE.config.sourceMaterial;
+    document.getElementById('modelSelect').value = STATE.config.model === 'custom' ? 'custom' : STATE.config.model;
+    document.getElementById('customModel').value = STATE.config.model === 'custom' ? '' : '';
+
+    if (STATE.config.model === 'custom') {
+      document.getElementById('customModel').classList.remove('hidden');
+    }
+
+    document.getElementById('apiUrl').value = STATE.config.apiUrl;
+    document.getElementById('apiKey').value = STATE.config.apiKey;
+    document.getElementById('wordCountMin').value = STATE.config.wordCountMin;
+    document.getElementById('wordCountMax').value = STATE.config.wordCountMax;
+    document.getElementById('exportDir').value = STATE.config.exportDir || 'D:\\小说\\原文+选项';
+
+    // 渲染素材图片缩略图
+    renderImageThumbnails();
+
+    const panel = document.getElementById('configPanel');
+    panel.style.maxHeight = STATE.configExpanded ? '70vh' : '0';
+  }
+
+
+  // ╔═══════════════════════════════════════════════════════════════╗
+  // ║  ⚡ 流程执行逻辑 (EXECUTION LOGIC)                           ║
+  // ╚═══════════════════════════════════════════════════════════════╝
+
+  // 运行指定步骤
+  async function runStep(stepIndex) {
+    const step = STATE.steps[stepIndex];
+    const editInstruction = document.getElementById('editInstruction')?.value || '';
+    step.editInstruction = editInstruction;
+
+    // 验证全局配置
+    if (!STATE.config.stylePrompt.trim()) { showToast('❌ 请先填写文风指令词', 'error'); return; }
+    if (!STATE.config.negativePrompt.trim()) { showToast('❌ 请先填写负面词表', 'error'); return; }
+    if (!STATE.config.apiKey.trim()) { showToast('❌ 请先配置 API Key 并保存', 'error'); return; }
+
+    if (stepIndex === 0 && !STATE.config.sourceMaterial.trim() && (!STATE.config.sourceImages || STATE.config.sourceImages.length === 0)) {
+      showToast('❌ 请先填写原始素材（文字或图片）', 'error'); return;
+    }
+
+    // 设置运行状态
+    STATE.isRunning = true;
+    setStepStatus(stepIndex, 'running');
+
+    try {
+      // 构建 prompt
+      const promptData = buildPrompt(stepIndex, editInstruction);
+
+      // 调用 LLM（流式）
+      let fullResult = '';
+      const result = await callLLM(promptData, {
+        maxTokens: stepIndex === 0 ? 8192 : 16384,
+        temperature: stepIndex === 0 ? 0.6 : 0.7,
+        includeImages: stepIndex <= 1,  // ★ 步骤0和1携带素材图片
+        onChunk: (text) => {
+          fullResult = text;
+          updateStreamingUI(stepIndex, text);
+        }
+      });
+
+      // ★ 步骤1（改写）：查重自动重写
+      if (stepIndex === 1 && STATE.config.sourceMaterial.trim()) {
+        const SIMILARITY_THRESHOLD = 0.7;
+        const MAX_SIMILARITY_RETRY = 2;
+        let currentResult = result;
+        let retryCount = 0;
+
+        while (retryCount < MAX_SIMILARITY_RETRY) {
+          const similarity = computeSimilarity(currentResult, STATE.config.sourceMaterial);
+          if (similarity <= SIMILARITY_THRESHOLD) break;
+
+          retryCount++;
+          const pct = (similarity * 100).toFixed(0);
+          showToast(`⚠️ 查重率 ${pct}% > 70%，第 ${retryCount} 次重写中...`, 'warning');
+
+          // 在修改指令中加强去重提示
+          const antiCopyPrefix = `【重要：上一次改写与原文查重率 ${pct}%，严重过高！必须大幅改写：换事件、换情境、换互动方式，只保留核心磕点和钩子逻辑，其余全部重做，不换皮不照搬。】\n\n`;
+          const retryEditInstruction = editInstruction
+            ? antiCopyPrefix + editInstruction
+            : antiCopyPrefix.replace('【', '').replace('】', '').trim();
+          const retryPromptData = buildPrompt(stepIndex, retryEditInstruction);
+
+          // 重新调用 LLM
+          currentResult = await callLLM(retryPromptData, {
+            maxTokens: 16384,
+            temperature: 0.8 + retryCount * 0.05,  // 逐次提高随机性
+            includeImages: true,
+            onChunk: (text) => {
+              fullResult = text;
+              updateStreamingUI(stepIndex, text);
+            }
+          });
+        }
+
+        // 最终查重结果提示
+        const finalSimilarity = computeSimilarity(currentResult, STATE.config.sourceMaterial);
+        if (finalSimilarity > SIMILARITY_THRESHOLD) {
+          showToast(`⚠️ 查重率 ${(finalSimilarity * 100).toFixed(0)}%，已达最大重写次数，建议手动调整`, 'warning');
+        } else if (retryCount > 0) {
+          showToast(`✅ 重写后查重率降至 ${(finalSimilarity * 100).toFixed(0)}%`, 'success');
+        }
+
+        // 保存最终结果
+        step.result = currentResult;
+        addHistory(stepIndex, currentResult);
+      } else {
+        // 保存结果
+        if (stepIndex === 2) {
+          parseStep3Result(result);
+        } else {
+          step.result = result;
+        }
+
+        // 保存到历史
+        addHistory(stepIndex, result);
+      }
+
+      // 更新状态
+      setStepStatus(stepIndex, 'produced');
+      STATE.isRunning = false;
+      saveState();
+      renderAll();
+
+    } catch (e) {
+      if (e.name === 'AbortError') {
+        STATE.isRunning = false;
+        setStepStatus(stepIndex, 'pending');
+        return;
+      }
+      STATE.isRunning = false;
+      setStepStatus(stepIndex, 'pending');
+      console.error('运行失败:', e);
+      showToast(`❌ 运行失败: ${e.message}`, 'error');
+    }
+  }
+
+  // 构建 Prompt
+  function buildPrompt(stepIndex, editInstruction) {
+    const { stylePrompt, negativePrompt, sourceMaterial, sourceImages, wordCountMin, wordCountMax } = STATE.config;
+    const prompts = PROMPTS[`step${stepIndex + 1}`];
+    // ★ 如果只有图片没有文字，用占位提示（图片会通过 callLLM 的 includeImages 注入）
+    const effectiveSource = sourceMaterial.trim() || (sourceImages?.length > 0 ? '（素材见附带图片，请识别图片中的文字内容）' : '');
+
+    let systemMsg = '';
+    let userMsg = '';
+
+    switch (stepIndex) {
+      case 0:
+        systemMsg = prompts.system(stylePrompt, negativePrompt);
+        userMsg = prompts.user(effectiveSource, editInstruction);
+        break;
+      case 1:
+        systemMsg = prompts.system(stylePrompt, negativePrompt);
+        // 将男主设定和修改指令直接传入 user 函数
+        const maleLeadSetting = buildMaleLeadInjection();
+        userMsg = prompts.user(STATE.steps[0].result, effectiveSource, maleLeadSetting, editInstruction);
+        break;
+      case 2:
+        systemMsg = prompts.system(stylePrompt, negativePrompt, wordCountMin, wordCountMax);
+        userMsg = prompts.user(STATE.steps[1].result, editInstruction);
+        break;
+    }
+
+    // ★ 全局硬约束前缀：文风+负面词表作为不可违反的系统指令
+    const globalConstraint = buildGlobalConstraint(stylePrompt, negativePrompt);
+
+    return [
+      { role: 'system', content: globalConstraint + '\n\n' + systemMsg },
+      { role: 'user', content: userMsg }
+    ];
+  }
+
+  // 构建全局硬约束前缀（每个环节的 system prompt 都会带上）
+  function buildGlobalConstraint(stylePrompt, negativePrompt) {
+    return `【⚠️ 全局硬约束 — 以下规则优先级高于所有其他指令，必须逐条遵守，违反任何一条即为不合格输出】
+
+▎文风铁律（每段输出都必须自检）：
+${stylePrompt}
+
+▎负面词表（出现任何一条即视为违规，必须改写）：
+${negativePrompt}
+
+▎自检规则：输出前必须逐条核对以上约束，确认无违反后再输出。如发现违反，立即改写后才可输出。`;
+  }
+
+  // 构建增量修改 Prompt（基于当前结果 + 修改指令）
+  function buildModifyPrompt(stepIndex, editInstruction) {
+    const { stylePrompt, negativePrompt } = STATE.config;
+    const step = STATE.steps[stepIndex];
+    const currentResult = stepIndex === 2 ? step.rawResult : step.result;
+
+    const globalConstraint = buildGlobalConstraint(stylePrompt, negativePrompt);
+
+    const systemMsg = globalConstraint + `\n\n你是一个文风修润专家。你的任务是基于用户的修改指令，在当前版本上做局部调整。绝对不要从头重写，只在指定位置修改，保持其余内容完全不变。修改后的内容必须符合文风铁律和负面词表。`;
+
+    const userMsg = `【当前版本】
+${currentResult}
+
+【修改指令】
+${editInstruction}
+
+请基于当前版本，仅根据修改指令做局部调整，输出修改后的完整版本（未修改部分原样保留）。`;
+
+    return [
+      { role: 'system', content: systemMsg },
+      { role: 'user', content: userMsg }
+    ];
+  }
+
+  // 流式更新 UI
+  function updateStreamingUI(stepIndex, text) {
+    if (stepIndex === 2) {
+      // 步骤 3 实时解析并更新
+      const parsed = parseStep3Text(text);
+      const titleEl = document.getElementById('step3Title');
+      const preClimaxEl = document.getElementById('step3PreClimax');
+      const optionsEl = document.getElementById('step3Options');
+      const postClimaxEl = document.getElementById('step3PostClimax');
+      if (titleEl) titleEl.value = parsed.title;
+      if (preClimaxEl) preClimaxEl.value = parsed.preClimax;
+      if (optionsEl) optionsEl.value = parsed.options;
+      if (postClimaxEl) postClimaxEl.value = parsed.postClimax;
+    } else {
+      const el = document.getElementById('stepResult');
+      if (el) el.value = text;
+    }
+  }
+
+  // 解析步骤 3 结果
+  function parseStep3Result(rawText) {
+    const step = STATE.steps[2];
+    step.rawResult = rawText;
+    step.result = parseStep3Text(rawText);
+  }
+
+  function parseStep3Text(text) {
+    const result = { title: '', preClimax: '', options: '', postClimax: '' };
+    if (!text) return result;
+
+    // 优先匹配新格式：===标题=== / ===正文（高潮前）=== / ===选项=== / ===正文（高潮后续）===
+    const titleMatch = text.match(/===标题===\s*([\s\S]*?)(?====正文（高潮前）===|===正文===|===选项===|$)/);
+    const preClimaxMatch = text.match(/===正文（高潮前）===\s*([\s\S]*?)(?====选项===|===正文（高潮后续）===|$)/);
+    const optionsMatch = text.match(/===选项===\s*([\s\S]*?)(?====正文（高潮后续）===|===正文===|$)/);
+    const postClimaxMatch = text.match(/===正文（高潮后续）===\s*([\s\S]*?)$/);
+
+    if (preClimaxMatch || titleMatch) {
+      result.title = titleMatch ? titleMatch[1].trim() : '';
+      result.preClimax = preClimaxMatch ? preClimaxMatch[1].trim() : '';
+      result.options = optionsMatch ? optionsMatch[1].trim() : '';
+      result.postClimax = postClimaxMatch ? postClimaxMatch[1].trim() : '';
+    } else {
+      // 兼容旧格式：===正文=== / ===选项===
+      const bodyMatch = text.match(/===正文===\s*([\s\S]*?)(?====选项===|$)/);
+      const optMatch = text.match(/===选项===\s*([\s\S]*?)$/);
+
+      if (bodyMatch) {
+        result.preClimax = bodyMatch[1].trim();
+        result.options = optMatch ? optMatch[1].trim() : '';
+      } else {
+        // 兼容更旧格式 ===BODY=== / ===OPTIONS===
+        const bodyMatchOld = text.match(/===BODY===\s*([\s\S]*?)(?====OPTIONS===|===CLIMAX===|$)/);
+        const optMatchOld = text.match(/===OPTIONS===\s*([\s\S]*?)$/);
+
+        if (bodyMatchOld) {
+          result.preClimax = bodyMatchOld[1].trim();
+          result.options = optMatchOld ? optMatchOld[1].trim() : '';
+        } else {
+          // 没有分隔标记，全文放进高潮前正文
+          result.preClimax = text.trim();
+        }
+      }
+    }
+
+    return result;
+  }
+
+  // 重新运行（全量重跑）
+  async function rerunStep(stepIndex) {
+    // 先校验，再回滚（避免校验失败时已回滚导致状态丢失）
+    if (!STATE.config.apiKey.trim()) {
+      showToast('❌ 请先填写 API Key 并保存配置', 'error');
+      return;
+    }
+    if (stepIndex === 0 && !STATE.config.sourceMaterial.trim() && (!STATE.config.sourceImages || STATE.config.sourceImages.length === 0)) {
+      showToast('❌ 请先填写原始素材（文字或图片）', 'error');
+      return;
+    }
+    rollbackFrom(stepIndex);
+    await runStep(stepIndex);
+  }
+
+  // 增量修改（基于当前结果 + 修改指令）
+  async function modifyStep(stepIndex) {
+    if (!STATE.config.apiKey.trim()) {
+      showToast('❌ 请先填写 API Key 并保存配置', 'error');
+      return;
+    }
+    const editInstruction = document.getElementById('editInstruction')?.value || '';
+    if (!editInstruction.trim()) {
+      showToast('❌ 请先输入修改指令', 'error');
+      return;
+    }
+
+    STATE.steps[stepIndex].editInstruction = editInstruction;
+    STATE.isRunning = true;
+    setStepStatus(stepIndex, 'running');
+
+    try {
+      const promptData = buildModifyPrompt(stepIndex, editInstruction);
+
+      let fullResult = '';
+      const result = await callLLM(promptData, {
+        maxTokens: stepIndex === 2 ? 16384 : 8192,
+        temperature: 0.5,
+        onChunk: (text) => {
+          fullResult = text;
+          updateStreamingUI(stepIndex, text);
+        }
+      });
+
+      // 保存结果
+      if (stepIndex === 2) {
+        parseStep3Result(result);
+      } else {
+        STATE.steps[stepIndex].result = result;
+      }
+
+      // 保存到历史
+      addHistory(stepIndex, result, '修改: ' + editInstruction.substring(0, 30));
+
+      // 更新状态
+      setStepStatus(stepIndex, 'produced');
+      STATE.isRunning = false;
+      saveState();
+      renderAll();
+      showToast('✅ 修改完成');
+
+    } catch (e) {
+      if (e.name === 'AbortError') {
+        STATE.isRunning = false;
+        setStepStatus(stepIndex, 'produced');
+        return;
+      }
+      STATE.isRunning = false;
+      setStepStatus(stepIndex, 'produced');
+      console.error('修改失败:', e);
+      showToast(`❌ 修改失败: ${e.message}`, 'error');
+    }
+  }
+
+  // 确认并继续
+  function confirmAndNext(stepIndex) {
+    // 读取编辑后的结果
+    syncResultFromUI(stepIndex);
+
+    setStepStatus(stepIndex, 'confirmed');
+    STATE.currentStep = stepIndex + 1;
+    saveState();
+    renderAll();
+
+    // 自动运行下一步
+    runStep(stepIndex + 1);
+  }
+
+  // 确认并进入自查
+  function confirmAndSelfCheck() {
+    syncResultFromUI(2);
+    setStepStatus(2, 'confirmed');
+    STATE.currentStep = 3;
+    saveState();
+    renderAll();
+  }
+
+  // 从 UI 同步结果到状态
+  function syncResultFromUI(stepIndex) {
+    if (stepIndex === 2) {
+      const step = STATE.steps[2];
+      step.result.title = document.getElementById('step3Title')?.value || '';
+      step.result.preClimax = document.getElementById('step3PreClimax')?.value || '';
+      step.result.options = document.getElementById('step3Options')?.value || '';
+      step.result.postClimax = document.getElementById('step3PostClimax')?.value || '';
+    } else {
+      STATE.steps[stepIndex].result = document.getElementById('stepResult')?.value || '';
+    }
+  }
+
+  // 结果编辑回调
+  function onResultEdit() {
+    const el = document.getElementById('stepResult');
+    if (el) {
+      STATE.steps[STATE.currentStep].result = el.value;
+      saveState();
+    }
+  }
+
+  function onStep3FieldEdit(field) {
+    const fieldIdMap = { title: 'step3Title', preClimax: 'step3PreClimax', options: 'step3Options', postClimax: 'step3PostClimax' };
+    const el = document.getElementById(fieldIdMap[field]);
+    if (el) {
+      STATE.steps[2].result[field] = el.value;
+      saveState();
+    }
+  }
+
+
+  // ╔═══════════════════════════════════════════════════════════════╗
+  // ║  🎭 男主设定模块 (MALE LEAD CHARACTER MODULE)               ║
+  // ╚═══════════════════════════════════════════════════════════════╝
+
+  const CHARACTERS_KEY = 'writing-pipeline-characters';
+  const TENSION_TYPES = [
+    '反转型', '决堤型', '占有觉醒型', '依赖暴露型',
+    '共振型', '拉锯型', '错位型', '守恒型',
+    '升级型', '角色反转型'
+  ];
+
+  function getCharacters() {
+    try {
+      return JSON.parse(localStorage.getItem(CHARACTERS_KEY) || '[]');
+    } catch { return []; }
+  }
+
+  function saveCharacters(chars) {
+    localStorage.setItem(CHARACTERS_KEY, JSON.stringify(chars));
+  }
+
+  function getMaleLeadState() {
+    return STATE.maleLead || {
+      name: '', tone: '', identity: '', relation: '',
+      details: '', tensionTypes: [], taboos: '', notes: ''
+    };
+  }
+
+  function saveMaleLeadState() {
+    const fields = ['mlName', 'mlTone', 'mlIdentity', 'mlRelation', 'mlDetails', 'mlTaboos', 'mlNotes'];
+    const state = {
+      name: document.getElementById('mlName')?.value || '',
+      tone: document.getElementById('mlTone')?.value || '',
+      identity: document.getElementById('mlIdentity')?.value || '',
+      relation: document.getElementById('mlRelation')?.value || '',
+      details: document.getElementById('mlDetails')?.value || '',
+      tensionTypes: getSelectedTensionTypes(),
+      taboos: document.getElementById('mlTaboos')?.value || '',
+      notes: document.getElementById('mlNotes')?.value || ''
+    };
+    STATE.maleLead = state;
+    saveState();
+  }
+
+  function getSelectedTensionTypes() {
+    const tags = document.querySelectorAll('#tensionTypeContainer .tension-tag.selected');
+    return Array.from(tags).map(t => t.dataset.value);
+  }
+
+  function renderMaleLeadModule() {
+    const ml = getMaleLeadState();
+    const chars = getCharacters();
+    const charOptions = chars.map(c => `<option value="${c.id}">${c.name}（${c.tone}）</option>`).join('');
+
+    return `
+      <div class="sub-block mb-4">
+        <div class="sub-block-label">🎭 男主设定（本次改写将围绕此设定展开）</div>
+
+        <!-- 角色库选择 -->
+        <div class="flex items-center gap-2 mb-3">
+          <select id="mlCharSelect" class="config-input flex-1" onchange="loadCharToForm()">
+            <option value="">— 从历史角色库选择 —</option>
+            ${charOptions}
+          </select>
+          <button onclick="openCharLibModal()" class="btn btn-ghost text-xs">📚 角色库</button>
+          <button onclick="clearMaleLeadForm()" class="btn btn-ghost text-xs">🆕 新建</button>
+        </div>
+
+        <!-- 表单字段 -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label class="config-label">角色名 *</label>
+            <input id="mlName" class="config-input" value="${escapeAttr(ml.name)}" placeholder="梦角原名或自创" oninput="saveMaleLeadState()">
+          </div>
+          <div>
+            <label class="config-label">性格基调 *</label>
+            <input id="mlTone" class="config-input" value="${escapeAttr(ml.tone)}" placeholder="如：冷调克制·雷达洞察" oninput="saveMaleLeadState()">
+          </div>
+          <div>
+            <label class="config-label">身份 / 职业</label>
+            <input id="mlIdentity" class="config-input" value="${escapeAttr(ml.identity)}" placeholder="角色社会身份" oninput="saveMaleLeadState()">
+          </div>
+          <div>
+            <label class="config-label">与「你」的关系基调 *</label>
+            <input id="mlRelation" class="config-input" value="${escapeAttr(ml.relation)}" placeholder="决定故事关系底色" oninput="saveMaleLeadState()">
+          </div>
+          <div class="md:col-span-2">
+            <label class="config-label">标志性细节（外貌/习惯/口癖等）</label>
+            <input id="mlDetails" class="config-input" value="${escapeAttr(ml.details)}" placeholder="不会做饭、领带永远黑色、习惯用左手点烟" oninput="saveMaleLeadState()">
+          </div>
+          <div class="md:col-span-2">
+            <label class="config-label">适配张力亚型（可选，多选）</label>
+            <div id="tensionTypeContainer" class="flex flex-wrap gap-1 mt-1">
+              ${TENSION_TYPES.map(t => `<span class="tension-tag ${(ml.tensionTypes || []).includes(t) ? 'selected' : ''}" data-value="${t}" onclick="toggleTensionTag(this)">${t}</span>`).join('')}
+            </div>
+          </div>
+          <div>
+            <label class="config-label">禁忌（OOC 红线）</label>
+            <input id="mlTaboos" class="config-input" value="${escapeAttr(ml.taboos)}" placeholder="如：秦彻禁稚气化撒娇" oninput="saveMaleLeadState()">
+          </div>
+          <div>
+            <label class="config-label">自由备注</label>
+            <input id="mlNotes" class="config-input" value="${escapeAttr(ml.notes)}" placeholder="任意补充" oninput="saveMaleLeadState()">
+          </div>
+        </div>
+
+        <div class="mt-3 flex justify-end">
+          <button onclick="saveCharToLib()" class="btn btn-primary text-xs">💾 保存到历史角色库</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function escapeAttr(str) {
+    return (str || '').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function toggleTensionTag(el) {
+    el.classList.toggle('selected');
+    saveMaleLeadState();
+  }
+
+  function clearMaleLeadForm() {
+    STATE.maleLead = { name: '', tone: '', identity: '', relation: '', details: '', tensionTypes: [], taboos: '', notes: '' };
+    saveState();
+    renderAll();
+  }
+
+  // 从历史角色库加载到表单
+  function loadCharToForm() {
+    const sel = document.getElementById('mlCharSelect');
+    const charId = sel.value;
+    if (!charId) return;
+
+    const chars = getCharacters();
+    const char = chars.find(c => c.id === charId);
+    if (!char) return;
+
+    STATE.maleLead = {
+      name: char.name || '',
+      tone: char.tone || '',
+      identity: char.identity || '',
+      relation: char.relation || '',
+      details: char.details || '',
+      tensionTypes: char.tension_types || [],
+      taboos: char.taboos || '',
+      notes: char.notes || ''
+    };
+    // 标记为临时调用，不影响原存档
+    STATE.maleLead._fromLib = charId;
+    saveState();
+    renderAll();
+    showToast(`✅ 已加载角色「${char.name}」`);
+  }
+
+  // 保存当前男主设定到角色库
+  function saveCharToLib() {
+    saveMaleLeadState();
+    const ml = getMaleLeadState();
+    if (!ml.name.trim()) { showToast('❌ 请填写角色名', 'error'); return; }
+    if (!ml.tone.trim()) { showToast('❌ 请填写性格基调', 'error'); return; }
+
+    const chars = getCharacters();
+    const now = new Date().toISOString().slice(0, 10);
+
+    // 按角色名匹配，存在则覆盖
+    const existIdx = chars.findIndex(c => c.name === ml.name);
+    const charData = {
+      id: existIdx >= 0 ? chars[existIdx].id : 'char-' + Date.now(),
+      name: ml.name,
+      tone: ml.tone,
+      identity: ml.identity,
+      relation: ml.relation,
+      details: ml.details,
+      tension_types: ml.tensionTypes || [],
+      taboos: ml.taboos,
+      notes: ml.notes,
+      created_at: existIdx >= 0 ? chars[existIdx].created_at : now,
+      updated_at: now
+    };
+
+    if (existIdx >= 0) {
+      chars[existIdx] = charData;
+      showToast(`✅ 角色「${ml.name}」已更新`);
+    } else {
+      chars.push(charData);
+      showToast(`✅ 角色「${ml.name}」已保存`);
+    }
+
+    saveCharacters(chars);
+  }
+
+  // ── 角色库管理模态框 ──
+  function openCharLibModal() {
+    document.getElementById('charLibModal').classList.remove('hidden');
+    renderCharList();
+  }
+
+  function closeCharLibModal() {
+    document.getElementById('charLibModal').classList.add('hidden');
+  }
+
+  function renderCharList() {
+    const container = document.getElementById('charListContainer');
+    const search = document.getElementById('charSearchInput')?.value?.toLowerCase() || '';
+    let chars = getCharacters();
+
+    if (search) {
+      chars = chars.filter(c =>
+        c.name.toLowerCase().includes(search) ||
+        c.tone.toLowerCase().includes(search)
+      );
+    }
+
+    if (chars.length === 0) {
+      container.innerHTML = '<p class="text-sm text-textMuted text-center py-4">暂无角色，请在环节2中保存</p>';
+      return;
+    }
+
+    container.innerHTML = chars.map(c => `
+      <div class="char-item">
+        <div class="flex items-center justify-between mb-1">
+          <div>
+            <span class="font-semibold text-sm">${escapeHtml(c.name)}</span>
+            <span class="text-xs text-textMuted ml-2">（${escapeHtml(c.tone)}）</span>
+          </div>
+          <span class="text-xs text-textMuted">${c.updated_at || ''}</span>
+        </div>
+        ${c.identity ? `<p class="text-xs text-textMuted">身份：${escapeHtml(c.identity)}</p>` : ''}
+        ${c.relation ? `<p class="text-xs text-textMuted">关系：${escapeHtml(c.relation)}</p>` : ''}
+        <div class="flex gap-2 mt-2">
+          <button onclick="useCharInForm('${c.id}')" class="btn btn-primary text-xs py-1 px-3">调用</button>
+          <button onclick="editCharInLib('${c.id}')" class="btn btn-ghost text-xs py-1 px-3">编辑</button>
+          <button onclick="deleteCharFromLib('${c.id}')" class="btn btn-danger text-xs py-1 px-3">删除</button>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function useCharInForm(charId) {
+    const chars = getCharacters();
+    const char = chars.find(c => c.id === charId);
+    if (!char) return;
+
+    STATE.maleLead = {
+      name: char.name || '',
+      tone: char.tone || '',
+      identity: char.identity || '',
+      relation: char.relation || '',
+      details: char.details || '',
+      tensionTypes: char.tension_types || [],
+      taboos: char.taboos || '',
+      notes: char.notes || '',
+      _fromLib: charId
+    };
+    saveState();
+    closeCharLibModal();
+    renderAll();
+    showToast(`✅ 已加载角色「${char.name}」`);
+  }
+
+  function editCharInLib(charId) {
+    // 直接加载到表单让用户编辑
+    useCharInForm(charId);
+  }
+
+  function deleteCharFromLib(charId) {
+    const chars = getCharacters();
+    const char = chars.find(c => c.id === charId);
+    if (!char) return;
+
+    // 二次确认
+    const modal = document.getElementById('resetModal');
+    // 临时用 resetModal 的结构，创建内联确认
+    if (!confirm(`确定删除角色「${char.name}」吗？此操作不可撤销。`)) return;
+
+    const newChars = chars.filter(c => c.id !== charId);
+    saveCharacters(newChars);
+    renderCharList();
+    showToast(`🗑️ 角色「${char.name}」已删除`);
+  }
+
+  function exportAllCharacters() {
+    const chars = getCharacters();
+    const blob = new Blob([JSON.stringify({ characters: chars }, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `characters_${Date.now()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('✅ 角色库已导出');
+  }
+
+  function triggerImportCharacters() {
+    document.getElementById('charImportFile').click();
+  }
+
+  function importCharacters(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      try {
+        const data = JSON.parse(e.target.result);
+        const imported = data.characters || [];
+        if (!Array.isArray(imported)) throw new Error('格式错误');
+
+        const existing = getCharacters();
+        let added = 0;
+        let updated = 0;
+
+        for (const char of imported) {
+          if (!char.name) continue;
+          const existIdx = existing.findIndex(c => c.name === char.name);
+          if (existIdx >= 0) {
+            // 覆盖
+            existing[existIdx] = { ...existing[existIdx], ...char, id: existing[existIdx].id, updated_at: new Date().toISOString().slice(0, 10) };
+            updated++;
+          } else {
+            existing.push({ ...char, id: char.id || 'char-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6) });
+            added++;
+          }
+        }
+
+        saveCharacters(existing);
+        renderCharList();
+        showToast(`✅ 导入完成：新增 ${added}，更新 ${updated}`);
+      } catch (err) {
+        showToast(`❌ 导入失败: ${err.message}`, 'error');
+      }
+    };
+    reader.readAsText(file);
+    // 重置 input，允许重复导入
+    event.target.value = '';
+  }
+
+  // 构建男主设定注入文本
+  function buildMaleLeadInjection() {
+    const ml = STATE.maleLead;
+    if (!ml || !ml.name) return '';
+
+    return `
+## 男主设定锚定（最高优先级，覆盖洗梗阶段的梦角调性）
+
+本次改写必须严格围绕以下男主设定展开。如果与洗梗结果中的梦角设定冲突，**以本男主设定为准**，调整故事走向使其完全贴合本男主的性格、关系、禁忌。
+
+【男主设定】
+- 角色名：${ml.name}
+- 性格基调：${ml.tone}
+- 身份 / 职业：${ml.identity || '未指定'}
+- 与「你」的关系基调：${ml.relation}
+- 标志性细节：${ml.details || '无'}
+- 适配张力亚型：${(ml.tensionTypes || []).join('、') || '未指定'}
+- 禁忌：${ml.taboos || '无'}
+- 自由备注：${ml.notes || '无'}
+
+改写任务：在保留洗梗核心张力的前提下，把故事完全适配到这位男主身上——他的台词节奏、动作习惯、关系处理方式都要符合上述设定，禁忌内容绝对不出现。`;
+  }
+
+
+  // ╔═══════════════════════════════════════════════════════════════╗
+  // ║  🔍 自查模块 (SELF-CHECK)                                    ║
+  // ╚═══════════════════════════════════════════════════════════════╝
+
+  // 获取步骤3的完整正文（高潮前+高潮后续拼接）
+  function getStep3FullBody() {
+    const r = STATE.steps[2].result;
+    if (!r) return '';
+    const pre = r.preClimax || '';
+    const post = r.postClimax || '';
+    return (pre + '\n' + post).trim();
+  }
+
+  async function runSelfCheck() {
+    const step3 = STATE.steps[2];
+    const fullBody = getStep3FullBody();
+    if (!fullBody) {
+      showToast('❌ 请先完成环节 3（生正文）', 'error');
+      return;
+    }
+
+    STATE.isRunning = true;
+    STATE.steps[3].status = 'running';
+    STATE.steps[3].retryCount = 0;
+    STATE.steps[3].rewriteHistory = [];
+    saveState();
+    renderAll();
+
+    try {
+      await selfCheckLoop();
+    } catch (e) {
+      if (e.name === 'AbortError') {
+        STATE.isRunning = false;
+        STATE.steps[3].status = 'pending';
+        saveState();
+        renderAll();
+        return;
+      }
+      STATE.isRunning = false;
+      STATE.steps[3].status = 'pending';
+      saveState();
+      renderAll();
+      showToast(`❌ 自查失败: ${e.message}`, 'error');
+    }
+  }
+
+  async function selfCheckLoop() {
+    let currentBody = getStep3FullBody();
+    let currentOptions = STATE.steps[2].result.options || '';
+    let retryCount = 0;
+    const maxRetry = STATE.steps[3].maxRetry || 3;
+
+    while (true) { // 无上限循环，直到通过
+      STATE.steps[3].retryCount = retryCount;
+      saveState();
+      renderAll();
+
+      // 1. 文风一致性检测
+      const styleConstraintPrefix = buildGlobalConstraint(STATE.config.stylePrompt, STATE.config.negativePrompt);
+      const styleMessages = [
+        { role: 'system', content: styleConstraintPrefix + '\n\n' + PROMPTS.selfCheckStyle.system() },
+        { role: 'user', content: PROMPTS.selfCheckStyle.user(currentBody, STATE.config.stylePrompt) }
+      ];
+      const styleReport = await callLLM(styleMessages, { temperature: 0.3 });
+      const styleScore = parseScore(styleReport);
+
+      // 2. 负面词检测
+      const negMessages = [
+        { role: 'system', content: styleConstraintPrefix + '\n\n' + PROMPTS.selfCheckNegative.system() },
+        { role: 'user', content: PROMPTS.selfCheckNegative.user(currentBody, STATE.config.negativePrompt) }
+      ];
+      const negReport = await callLLM(negMessages, { temperature: 0.2 });
+      const negativeHit = !negReport.includes('CLEAR');
+
+      // 判断是否通过
+      const stylePass = styleScore >= 4;
+      const passed = stylePass && !negativeHit;
+
+      const styleViolations = extractSection(styleReport, 'VIOLATIONS');
+      const negativeFound = negativeHit ? extractSection(negReport, 'FOUND') : '';
+
+      // 保存报告
+      STATE.steps[3].report = {
+        styleScore,
+        styleViolations,
+        styleSummary: extractSection(styleReport, 'SUMMARY'),
+        negativeHit,
+        negativeFound,
+        passed
+      };
+
+      if (!STATE.steps[3].rewriteHistory) STATE.steps[3].rewriteHistory = [];
+
+      // 记录本轮自查结果到改写历史（本轮改写前先记录检查结果）
+      const previousBody = retryCount > 0 ? (STATE.steps[3].rewriteHistory[retryCount - 1]?.body || '') : getStep3FullBody();
+
+      if (passed) {
+        // 通过！记录本轮（纯检查通过，无改写）
+        STATE.steps[3].rewriteHistory.push({
+          round: retryCount + 1,
+          styleScore,
+          styleViolations,
+          negativeHit,
+          negativeFound,
+          body: currentBody,
+          previousBody,
+          timestamp: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+          passed: true
+        });
+        STATE.steps[3].status = 'produced';
+        STATE.steps[3].finalOutput = buildFinalOutput(currentBody);
+        STATE.isRunning = false;
+        saveState();
+        renderAll();
+        showToast('✅ 自查通过！');
+        return;
+      }
+
+      // 不通过 → 自动改写约一半内容
+      retryCount++;
+      const violations = [styleViolations, negativeFound].filter(Boolean).join('\n');
+
+      const rewriteMessages = [
+        { role: 'system', content: styleConstraintPrefix + '\n\n' + PROMPTS.autoRewrite.system(STATE.config.stylePrompt, STATE.config.negativePrompt) + `\n\n【改写策略】请改写正文中约一半的段落，优先改写违规最严重的部分。保留整体剧情骨架，但至少重写50%的内容以确保文风彻底合规。` },
+        { role: 'user', content: PROMPTS.autoRewrite.user(currentBody, violations) }
+      ];
+      const rewritten = await callLLM(rewriteMessages, { temperature: 0.5, maxTokens: 16384 });
+
+      // 记录本轮改写历史
+      STATE.steps[3].rewriteHistory.push({
+        round: retryCount,
+        styleScore,
+        styleViolations,
+        negativeHit,
+        negativeFound,
+        body: rewritten,
+        previousBody: currentBody,
+        timestamp: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+        passed: false
+      });
+
+      currentBody = rewritten;
+
+      // 同步更新步骤 3 的正文（改写结果作为完整正文，放入 preClimax）
+      STATE.steps[2].result.preClimax = currentBody;
+      STATE.steps[2].result.postClimax = '';
+      STATE.steps[2].rawResult = currentBody;
+
+      saveState();
+
+      // 检查是否到达最大循环次数
+      if (retryCount >= maxRetry) {
+        STATE.steps[3].status = 'produced';
+        STATE.steps[3].finalOutput = buildFinalOutput(currentBody);
+        STATE.isRunning = false;
+        saveState();
+        renderAll();
+        showToast(`⚠️ 已达最大自查轮次（${maxRetry} 次），请人工介入`, 'warning');
+        return;
+      }
+
+      showToast(`🔁 第 ${retryCount} 次改写完成，准备复查...`, 'warning');
+    }
+  }
+
+  function parseScore(report) {
+    const match = report.match(/===SCORE===\s*[\s\S]*?(\d)/);
+    if (match) return parseInt(match[1]);
+    // 备用：查找第一个 1-5 的数字
+    const numMatch = report.match(/[1-5](?:\/5|分|\.)/);
+    if (numMatch) return parseInt(numMatch[0]);
+    return 3; // 默认
+  }
+
+  function extractSection(text, sectionName) {
+    const regex = new RegExp(`===${sectionName}===\\s*([\\s\\S]*?)(?====|$)`);
+    const match = text.match(regex);
+    return match ? match[1].trim() : text;
+  }
+
+  function buildFinalOutput(bodyText) {
+    const step3 = STATE.steps[2];
+    const r = step3.result;
+    return {
+      title: r?.title || '',
+      body: bodyText || (r?.preClimax && r?.postClimax ? (r.preClimax + '\n' + r.postClimax).trim() : getStep3FullBody()),
+      preClimax: r?.preClimax || '',
+      postClimax: r?.postClimax || '',
+      options: r?.options || ''
+    };
+  }
+
+
+  // ╔═══════════════════════════════════════════════════════════════╗
+  // ║  💾 历史版本 & 持久化 & 导出                                 ║
+  // ╚═══════════════════════════════════════════════════════════════╝
+
+  function addHistory(stepIndex, result, customSummary) {
+    const step = STATE.steps[stepIndex];
+    const now = new Date();
+    const timestamp = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+
+    // 标记旧的为非活跃
+    step.history.forEach(h => h.isActive = false);
+
+    step.history.unshift({
+      result: typeof result === 'string' ? result : JSON.parse(JSON.stringify(result)),
+      timestamp,
+      summary: customSummary || (typeof result === 'string' ? result : (result.preClimax || result.body || '')).substring(0, 80),
+      isActive: true
+    });
+
+    // 保留最近 5 个
+    if (step.history.length > 5) {
+      step.history = step.history.slice(0, 5);
+    }
+
+    saveState();
+  }
+
+  function loadHistory(index) {
+    const step = STATE.steps[STATE.currentStep];
+    const item = step.history[index];
+    if (!item) return;
+
+    // 标记活跃
+    step.history.forEach(h => h.isActive = false);
+    item.isActive = true;
+
+    if (STATE.currentStep === 2) {
+      if (typeof item.result === 'object') {
+        // 兼容旧格式：body → preClimax
+        const res = JSON.parse(JSON.stringify(item.result));
+        if (res.body && !res.preClimax) {
+          res.preClimax = res.body;
+          delete res.body;
+        }
+        if (!res.title) res.title = '';
+        if (!res.preClimax) res.preClimax = '';
+        if (!res.postClimax) res.postClimax = '';
+        step.result = res;
+      } else {
+        step.rawResult = item.result;
+        step.result = parseStep3Text(item.result);
+      }
+    } else {
+      step.result = typeof item.result === 'string' ? item.result : '';
+    }
+
+    step.status = 'produced';
+    saveState();
+    renderAll();
+  }
+
+
+  // ╔═══════════════════════════════════════════════════════════════╗
+  // ║  📤 导出功能 (EXPORT)                                        ║
+  // ╚═══════════════════════════════════════════════════════════════╝
+
+  function showFinalOutput() {
+    const output = STATE.steps[3].finalOutput || buildFinalOutput();
+    const text = formatFinalOutput(output);
+    showExportModal(text);
+  }
+
+  function formatFinalOutput(output) {
+    if (!output) return '暂无最终稿';
+    const title = output.title ? output.title + '\n\n' : '';
+    const preClimax = output.preClimax || output.body || '';
+    const options = output.options ? '\n\n' + output.options : '';
+    const postClimax = output.postClimax ? '\n\n' + output.postClimax : '';
+    return title + preClimax + options + postClimax;
+  }
+
+  function showExportModal(previewText) {
+    const output = STATE.steps[3].finalOutput || buildFinalOutput();
+    const text = previewText || formatFinalOutput(output);
+    document.getElementById('exportPreview').textContent = text;
+    document.getElementById('exportModal').classList.remove('hidden');
+  }
+
+  function closeExportModal() {
+    document.getElementById('exportModal').classList.add('hidden');
+  }
+
+  function exportAs(format) {
+    const output = STATE.steps[3].finalOutput || buildFinalOutput();
+    let content = '';
+    let filename = '';
+    let mimeType = '';
+
+    const title = output.title || '';
+    const preClimax = output.preClimax || output.body || '';
+    const options = output.options || '';
+    const postClimax = output.postClimax || '';
+    const safeTitle = title.replace(/[\\/:*?"<>|]/g, '').substring(0, 50) || 'draft';
+
+    switch (format) {
+      case 'markdown':
+        content = title ? `# ${title}\n\n` : '';
+        content += preClimax;
+        if (options) content += `\n\n---\n\n## 互动选项\n\n${options}`;
+        if (postClimax) content += `\n\n---\n\n${postClimax}`;
+        filename = `${safeTitle}.md`;
+        mimeType = 'text/markdown';
+        break;
+      case 'txt':
+        content = formatFinalOutput(output);
+        filename = `${safeTitle}.txt`;
+        mimeType = 'text/plain';
+        break;
+      case 'word':
+        const titleHtml = title ? `<h1>${escapeHtml(title)}</h1>` : '';
+        content = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head><body>${titleHtml}<p style="white-space:pre-wrap;line-height:1.8">${preClimax.replace(/\n/g, '<br>')}</p><h2>互动选项</h2><p style="white-space:pre-wrap">${options.replace(/\n/g, '<br>')}</p>${postClimax ? `<p style="white-space:pre-wrap;line-height:1.8">${postClimax.replace(/\n/g, '<br>')}</p>` : ''}</body></html>`;
+        filename = `${safeTitle}.doc`;
+        mimeType = 'application/msword';
+        break;
+    }
+
+    // 下载文件（浏览器默认下载）
+    const blob = new Blob([content], { type: mimeType + ';charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+
+    // 同时保存到服务器指定目录
+    saveToLocalDir(filename, content);
+    closeExportModal();
+  }
+
+  // 通过本地服务器保存文件到指定目录
+  async function saveToLocalDir(filename, content) {
+    const exportDir = STATE.config.exportDir || 'D:\\小说\\原文+选项';
+    try {
+      const resp = await fetch('/api/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename, content, dir: exportDir })
+      });
+      const result = await resp.json();
+      if (result.success) {
+        showToast(`✅ 已保存到 ${result.path}`);
+      } else {
+        showToast(`⚠️ 本地保存失败：${result.message}`, 'warning');
+      }
+    } catch (e) {
+      showToast(`⚠️ 本地保存失败（服务器未连接）：${e.message}`, 'warning');
+    }
+  }
+
+
+  // ╔═══════════════════════════════════════════════════════════════╗
+  // ║  🛠️ 工具函数 (UTILITIES)                                    ║
+  // ╚═══════════════════════════════════════════════════════════════╝
+
+  function getStepEmoji(index) {
+    return ['🧹', '✍️', '📝', '🔍'][index] || '';
+  }
+
+  function statusLabel(status) {
+    const map = { pending: '待运行', running: '运行中', produced: '待确认', confirmed: '已确认' };
+    return map[status] || status;
+  }
+
+  function truncate(str, len) {
+    if (!str) return '';
+    return str.length > len ? str.substring(0, len) + '...' : str;
+  }
+
+  function goToStep(index) {
+    STATE.currentStep = index;
+    saveState();
+    renderAll();
+  }
+
+  function toggleConfig() {
+    STATE.configExpanded = !STATE.configExpanded;
+    const panel = document.getElementById('configPanel');
+    panel.style.maxHeight = STATE.configExpanded ? '70vh' : '0';
+  }
+
+  function saveConfig() {
+    STATE.config.stylePrompt = document.getElementById('stylePrompt').value;
+    STATE.config.negativePrompt = document.getElementById('negativePrompt').value;
+    STATE.config.sourceMaterial = document.getElementById('sourceMaterial').value;
+    const modelVal = document.getElementById('modelSelect').value;
+    STATE.config.model = modelVal === 'custom' ? 'custom' : modelVal;
+    STATE.config.apiUrl = document.getElementById('apiUrl').value;
+    STATE.config.apiKey = document.getElementById('apiKey').value;
+    STATE.config.wordCountMin = parseInt(document.getElementById('wordCountMin').value) || 1500;
+    STATE.config.wordCountMax = parseInt(document.getElementById('wordCountMax').value) || 3000;
+    STATE.config.exportDir = document.getElementById('exportDir').value.trim() || 'D:\\小说\\原文+选项';
+    saveState();
+    toggleConfig();
+    // 显示保存成功提示
+    showToast('✅ 配置已保存');
+  }
+
+  function onModelChange() {
+    const sel = document.getElementById('modelSelect');
+    const custom = document.getElementById('customModel');
+    const urlInput = document.getElementById('apiUrl');
+    const keyInput = document.getElementById('apiKey');
+    if (sel.value === 'custom') {
+      custom.classList.remove('hidden');
+    } else {
+      custom.classList.add('hidden');
+    }
+    // 根据模型自动填充 API URL 和 API Key
+    const modelConfigMap = {
+      'deepseek-chat': { url: 'https://api.deepseek.com/v1', key: '' },
+      'deepseek-reasoner': { url: 'https://api.deepseek.com/v1', key: '' },
+      'gpt-4o': { url: 'https://api.openai.com/v1', key: '' },
+      'gpt-4o-mini': { url: 'https://api.openai.com/v1', key: '' },
+      'claude-3-7-sonnet-20250219': { url: 'https://ai.woa.com/api/v1', key: 'lr8G8UtojUJIMxafspZQ9oCO@3362', isClaudeProxy: true },
+      'claude-sonnet-4-20250514': { url: 'https://api.anthropic.com/v1', key: '' },
+      'claude-sonnet-4-20250514-venus': { url: 'https://ai.woa.com/api/v1', key: '' },
+      'claude-3-5-sonnet-20241022-venus': { url: 'https://ai.woa.com/api/v1', key: '' },
+      'deepseek-r1-venus': { url: 'https://ai.woa.com/api/v1', key: '' },
+      'qwen3-235b-venus': { url: 'https://ai.woa.com/api/v1', key: '' },
+    };
+    const config = modelConfigMap[sel.value];
+    if (config) {
+      if (!urlInput.value.trim() || urlInput.value.trim() !== config.url) {
+        // 如果当前 URL 不是同组，则自动切换
+        const currentGroup = Object.values(modelConfigMap).find(m => m.url === urlInput.value.trim());
+        if (!currentGroup || currentGroup.url !== config.url) {
+          urlInput.value = config.url;
+        }
+      }
+      // 自动填充 API Key（如果配置中有预置 Key 且当前为空）
+      if (config.key && !keyInput.value.trim()) {
+        keyInput.value = config.key;
+      }
+      if (config.isClaudeProxy) {
+        showToast('💡 Claude 代理模型：请确保已填写 API Base URL 和 API Key，支持 Prompt Cache 节省费用', 'warning');
+      } else if (config.url.includes('ai.woa.com')) {
+        showToast('💡 Venus 模型：请确保已申请对应模型权限，并填写 API Key', 'warning');
+      }
+    }
+  }
+
+  function resetAll() {
+    document.getElementById('resetModal').classList.remove('hidden');
+  }
+
+  function closeResetModal() {
+    document.getElementById('resetModal').classList.add('hidden');
+  }
+
+  function confirmReset() {
+    closeResetModal();
+    // 保留的字段
+    const preserved = {
+      stylePrompt: STATE.config.stylePrompt,
+      negativePrompt: STATE.config.negativePrompt,
+      model: STATE.config.model,
+      apiUrl: STATE.config.apiUrl,
+      apiKey: STATE.config.apiKey,
+      wordCountMin: STATE.config.wordCountMin,
+      wordCountMax: STATE.config.wordCountMax,
+      exportDir: STATE.config.exportDir
+    };
+    // 保留历史男主角色库
+    const preservedCharacters = JSON.parse(localStorage.getItem('writing-pipeline-characters') || '[]');
+
+    // 重置为默认状态
+    STATE = getDefaultState();
+    // 恢复保留的配置字段
+    Object.assign(STATE.config, preserved);
+    // 清空原梗
+    STATE.config.sourceMaterial = '';
+    STATE.config.sourceImages = [];
+    // 清空男主设定
+    STATE.maleLead = { name: '', tone: '', identity: '', relation: '', details: '', tensionTypes: [], taboos: '', notes: '' };
+    STATE.currentStep = 0;
+    STATE.configExpanded = true;
+
+    // 清空所有环节状态
+    for (let i = 0; i < STATE.steps.length; i++) {
+      STATE.steps[i].status = 'pending';
+      STATE.steps[i].editInstruction = '';
+      STATE.steps[i].history = [];
+      if (i === 2) {
+        STATE.steps[i].result = { title: '', preClimax: '', options: '', postClimax: '' };
+        STATE.steps[i].rawResult = '';
+      } else if (i === 3) {
+        STATE.steps[i].report = null;
+        STATE.steps[i].finalOutput = null;
+        STATE.steps[i].retryCount = 0;
+        STATE.steps[i].rewriteHistory = [];
+      } else {
+        STATE.steps[i].result = '';
+      }
+    }
+
+    // 保存并渲染
+    saveState();
+    // 恢复角色库
+    localStorage.setItem('writing-pipeline-characters', JSON.stringify(preservedCharacters));
+    renderAll();
+    showToast('✅ 已重置全部进度（角色库已保留）');
+  }
+
+  // Toast 通知
+  function showToast(msg, type = 'success') {
+    const container = document.getElementById('toastContainer');
+    const el = document.createElement('div');
+    const bgClass = type === 'error' ? 'bg-danger' : type === 'warning' ? 'bg-warning text-bg' : 'bg-success';
+    el.className = `${bgClass} text-white px-4 py-2 rounded-lg shadow-lg text-sm font-medium transition-all duration-300 opacity-0 translate-x-4`;
+    el.textContent = msg;
+    container.appendChild(el);
+    requestAnimationFrame(() => {
+      el.classList.remove('opacity-0', 'translate-x-4');
+    });
+    setTimeout(() => {
+      el.classList.add('opacity-0', 'translate-x-4');
+      setTimeout(() => el.remove(), 300);
+    }, 3000);
+  }
+  // 测试 API 连接
+  async function testConnection() {
+    const apiUrl = document.getElementById('apiUrl').value.trim();
+    const apiKey = document.getElementById('apiKey').value.trim();
+    const modelVal = document.getElementById('modelSelect').value;
+    let model = modelVal === 'custom'
+      ? document.getElementById('customModel')?.value || 'custom'
+      : modelVal;
+    // Venus 模型：去掉 -venus 后缀
+    if (model.endsWith('-venus')) {
+      model = model.replace(/-venus$/, '');
+    }
+
+    if (!apiUrl) { showToast('❌ 请先填写 API URL', 'error'); return; }
+    if (!apiKey) { showToast('❌ 请先填写 API Key', 'error'); return; }
+
+    showToast('🔌 正在测试连接...', 'warning');
+
+    try {
+      const isAnthropic = apiUrl.includes('anthropic.com');
+      const isClaudeProxyTest = !isAnthropic && /^claude/i.test(model);
+      const useProxy = location.protocol !== 'file:' && location.hostname === 'localhost' && location.port === '8787';
+
+      let endpoint, headers, reqBody;
+
+      if (isAnthropic) {
+        const actualEndpoint = `${apiUrl.replace(/\/$/, '')}/messages`;
+        headers = { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' };
+        reqBody = JSON.stringify({
+          model, system: 'Test', messages: [{ role: 'user', content: 'Hi' }],
+          max_tokens: 5, stream: false
+        });
+        if (useProxy) {
+          endpoint = '/api/test';
+          reqBody = JSON.stringify({ endpoint: actualEndpoint, headers, body: reqBody });
+          headers = { 'Content-Type': 'application/json' };
+        } else {
+          endpoint = actualEndpoint;
+        }
+      } else if (isClaudeProxyTest) {
+        // Claude 代理模式测试：OpenAI 兼容格式
+        const actualEndpoint = `${apiUrl.replace(/\/$/, '')}/chat/completions`;
+        headers = { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` };
+        reqBody = JSON.stringify({
+          model,
+          messages: [
+            { role: 'system', content: [{ type: 'text', text: 'Test', cache_control: { type: 'ephemeral' } }] },
+            { role: 'user', content: [{ type: 'text', text: 'Hi', cache_control: { type: 'ephemeral' } }] }
+          ],
+          max_tokens: 5, stream: false
+        });
+        if (useProxy) {
+          endpoint = '/api/test';
+          reqBody = JSON.stringify({ endpoint: actualEndpoint, headers, body: reqBody });
+          headers = { 'Content-Type': 'application/json' };
+        } else {
+          endpoint = actualEndpoint;
+        }
+      } else {
+        const actualEndpoint = `${apiUrl.replace(/\/$/, '')}/chat/completions`;
+        headers = { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` };
+        reqBody = JSON.stringify({
+          model, messages: [{ role: 'user', content: 'Hi' }],
+          max_tokens: 5, stream: false
+        });
+        if (useProxy) {
+          endpoint = '/api/test';
+          reqBody = JSON.stringify({ endpoint: actualEndpoint, headers, body: reqBody });
+          headers = { 'Content-Type': 'application/json' };
+        } else {
+          endpoint = actualEndpoint;
+        }
+      }
+
+      const response = await fetch(endpoint, { method: 'POST', headers, body: reqBody });
+
+      if (response.ok) {
+        showToast('✅ 连接成功！API 可用', 'success');
+      } else {
+        const errText = await response.text();
+        let hint = '';
+        try {
+          const errJson = JSON.parse(errText);
+          const msg = errJson.error?.message || errJson.message || errText;
+          if (response.status === 401) hint = '（API Key 无效或已过期）';
+          else if (response.status === 404) hint = '（模型不存在，请检查模型名和 API URL 是否匹配）';
+          else if (response.status === 429) hint = '（请求频率超限，稍后重试）';
+          showToast(`❌ 连接失败 (${response.status}): ${msg} ${hint}`, 'error');
+        } catch {
+          showToast(`❌ 连接失败 (${response.status}): ${errText.substring(0, 200)}`, 'error');
+        }
+      }
+    } catch (e) {
+      if (e.message.includes('Failed to fetch') || e.message.includes('NetworkError')) {
+        showToast('❌ 网络错误：无法连接 API。建议用本地服务器运行（node server.js）', 'error');
+      } else {
+        showToast(`❌ 连接失败: ${e.message}`, 'error');
+      }
+    }
+  }
+
+
+  // ╔═══════════════════════════════════════════════════════════════╗
+  // ║  🚀 初始化 (INITIALIZATION)                                  ║
+  // ╚═══════════════════════════════════════════════════════════════╝
+
+  (function init() {
+    // 版本检查：如果旧版本状态不兼容则清除
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        // 检查步骤3的result结构是否为旧格式（含body字段但不含preClimax）
+        if (parsed.steps?.[2]?.result && typeof parsed.steps[2].result === 'object') {
+          const r = parsed.steps[2].result;
+          if ('body' in r && !('preClimax' in r)) {
+            // 旧格式迁移：body → preClimax
+            r.preClimax = r.body || '';
+            r.title = r.title || '';
+            r.postClimax = r.postClimax || '';
+            delete r.body;
+          }
+          if ('titles' in r || 'climax' in r) {
+            localStorage.removeItem(STORAGE_KEY);
+          }
+        }
+      }
+    } catch(e) {}
+    const loaded = loadState();
+    if (loaded) {
+      STATE.configExpanded = false; // 有数据时折叠配置区
+    }
+    renderAll();
+
+    // 服务器健康检查：每15秒检测一次
+    checkServerHealth();
+    setInterval(checkServerHealth, 15000);
+  })();
+
+  // 服务器健康检查
+  async function checkServerHealth() {
+    const dot = document.getElementById('serverDot');
+    const text = document.getElementById('serverText');
+    const badge = document.getElementById('serverStatus');
+    if (!dot || !text || !badge) return;
+
+    // 只在 localhost:8787 运行时检测
+    const isLocalServer = location.hostname === 'localhost' && location.port === '8787';
+    if (!isLocalServer) {
+      dot.className = 'status-dot status-pending';
+      text.textContent = '直连模式';
+      badge.style.background = 'rgba(99,104,130,0.2)';
+      return;
+    }
+
+    try {
+      const res = await fetch('/api/health', { signal: AbortSignal.timeout(3000) });
+      if (res.ok) {
+        dot.className = 'status-dot status-confirmed';
+        text.textContent = '服务器在线';
+        badge.style.background = 'rgba(0,184,148,0.15)';
+      } else {
+        throw new Error('not ok');
+      }
+    } catch {
+      dot.className = 'status-dot status-running';
+      text.textContent = '服务器离线';
+      badge.style.background = 'rgba(225,112,85,0.15)';
+    }
+  }
+  </script>
+</body>
+</html>
